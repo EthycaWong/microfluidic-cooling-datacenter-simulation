@@ -43,6 +43,31 @@ struct Params {
     Side left, right, bottom, top;
 };
 
+/// Mechanical energy and momentum budget of a channel flow (inflow on the left wall, outflow on the
+/// right, walls at the bottom and top). Everything is per metre of depth (2-D); multiply by the
+/// channel depth for one physical channel.
+struct ChannelBudget {
+    double pInlet = 0, pOutlet = 0, dp = 0;  ///< face-averaged static pressure, Pa
+    double flowPerDepth = 0;                  ///< volume flow, m^2/s
+    double pumpingPerDepth = 0;               ///< pressure work, integral of p u.n over inlet - outlet, W/m
+    double kineticInPerDepth = 0, kineticOutPerDepth = 0; ///< kinetic-energy flux, W/m
+    double dissipationPerDepth = 0;           ///< viscous dissipation, mu * integral of 2 S:S, W/m
+    double wallShearForcePerDepth = 0;        ///< friction force of both walls on the fluid, N/m
+    double momentumInPerDepth = 0, momentumOutPerDepth = 0; ///< x-momentum flux, N/m
+    double dpViscous = 0, dpInertial = 0;     ///< pressure drop split from the x-momentum balance, Pa
+    /// Steady mechanical energy balance: pressure work + kinetic flux in - out = dissipation.
+    double energyBalanceError() const {
+        const double lhs = pumpingPerDepth + kineticInPerDepth - kineticOutPerDepth;
+        return lhs != 0 ? (lhs - dissipationPerDepth) / lhs : 0.0;
+    }
+    /// Steady x-momentum balance: dp * height = wall friction + momentum flux out - in.
+    double momentumBalanceError(double height) const {
+        const double lhs = dp * height;
+        return lhs != 0 ? (lhs - wallShearForcePerDepth - (momentumOutPerDepth - momentumInPerDepth)) / lhs : 0.0;
+    }
+    double viscousShare() const { return dp != 0 ? dpViscous / dp : 0.0; }
+};
+
 /// Unsteady incompressible Navier-Stokes + energy equations in 2-D (Boussinesq buoyancy):
 ///   du/dt + (u.grad)u = -grad(p)/rho + nu lap(u) - beta (T - Tref) g
 ///   div(u) = 0
@@ -76,6 +101,11 @@ public:
     double advectedHeat(double rhoCp) const;
     /// Heat entering through flux walls, W per metre of depth.
     double wallHeatInput() const;
+    /// Pumping power, viscous dissipation and the viscous / inertial split of the pressure drop for
+    /// a channel flowing left to right between the bottom and top walls (rho in kg/m^3).
+    ChannelBudget channelBudget(double rho) const;
+    /// Total viscous dissipation over the domain, rho * nu * integral of 2 S:S dA, W per metre of depth.
+    double viscousDissipation(double rho) const;
     void reset();
 
     Params& params() { return p_; }

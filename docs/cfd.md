@@ -53,7 +53,7 @@ How to change them:
 | `heated-cavity` | hot left (T = 1), cold right (T = 0), insulated top and bottom, all walls u = v = 0 | de Vahl Davis (1983) | Nu 2.252 vs 2.243 (Ra 1e4); 4.575 vs 4.519 (Ra 1e5), 64 × 64 grid |
 | `rayleigh-benard` | hot floor, cold lid, insulated sides, all walls at rest | onset of convection near Ra ≈ 1708 | Nu = 1.00 at Ra 1e3; 1.46 at 3e3; 3.91 at 1e5 |
 | `mixed-convection` | cold lid moving at u = 1 over a hot floor | shear plus buoyancy | — |
-| `poiseuille` | uniform cold inflow, outflow, hot plates | analytic dp/dx = −12 μU/h², u_max = 1.5 U | pressure gradient within 0.3 % |
+| `poiseuille` | uniform cold inflow, outflow, hot plates | analytic dp/dx = −12 μU/h², u_max = 1.5 U | pressure gradient within 0.3 %; with a parabolic inlet the whole drop is viscous and equals 12μUL/h² within 1 % |
 | `microchannel` | water at 1.67 m/s and 35 °C into the 200 µm gap between silicon ribs held at 65 °C (real water properties) | thermal entrance in the actual channel | the local Nu stays above the fully developed 7.54 over all 20 mm, as the chip model assumes |
 | `duct` | fully developed flow in the 200 × 500 µm cross-section | Shah & London | see the table above |
 
@@ -70,6 +70,51 @@ How to change them:
 ```
 
 Every run writes `fields.csv` (x, y, u, v, p, T) and `streamfunction.csv`. The microchannel and channel cases also write `along_flow.csv`: pressure, bulk temperature and local Nu along the flow.
+
+## Pumping power and the viscous share of the pressure drop
+
+For channel flows (inflow on the left, outflow on the right) the solver computes the cost of pushing the fluid through, from two independent integrals, and splits the pressure drop by cause:
+
+```
+pumping power   W = ∫ p u dy |in − ∫ p u dy |out                 (pressure work, Δp·Q)
+dissipation     Φ = ∫∫ μ [ 2u_x² + 2v_y² + (u_y + v_x)² ] dA      (friction turning work into heat)
+energy balance  W + ½ρ∫u³dy |in − ½ρ∫u³dy |out = Φ
+momentum        Δp·h = ∫ τ_wall dx  +  (ρ∫u²dy |out − ρ∫u²dy |in)
+                       └ viscous ┘     └──────── inertial ────────┘
+```
+
+The inlet pressure is extrapolated to the inlet face; the outflow face is at p = 0. 2-D results are per metre of depth: the microchannel case multiplies by the 500 µm etched depth for one channel and by 50 for one GPU.
+
+| Microchannel, water, 0.5 L/min per GPU (Re_Dh 1014) | Value |
+|---|---|
+| Pressure drop | 7.35 kPa (fully developed plates alone: 6.53 kPa) |
+| Viscous (wall friction) / inertial share | **93 % / 7 %** |
+| Pumping power | 1.23 mW per channel, **0.061 W per GPU** |
+| Mechanical energy balance error | 0.4 % (1e-5 for fully developed Poiseuille) |
+
+**The flow is viscosity dominated.** The inertial 7 % is the momentum needed to reshape the flat inlet profile into a parabola over the first few millimetres. The reduced chip model's 3-D duct gives 13.5 kPa and 0.11 W per GPU, because it also includes friction on the channel floor and cover (the 2-D slice treats the gap as infinitely deep) and the header losses.
+
+`mfsim cfd-viscosity` changes only the viscosity, at fixed flow:
+
+| μ multiplier | Re_Dh | Δp (kPa) | viscous share | pumping, W per GPU | heat into water, W per GPU (walls at 65 °C) |
+|---|---|---|---|---|---|
+| 1 | 1014 | 7.35 | 93.1 % | 0.061 | 411 |
+| 2 | 507 | 13.78 | 96.3 % | 0.115 | 403 |
+| 4 | 253 | 26.64 | 98.2 % | 0.222 | 399 |
+
+Pumping power follows viscosity almost one-for-one: 3.6× at 4× μ, slightly less than 4× because the inertial part and the developing-flow excess do not scale with μ. Heat transfer changes by only −3 %, because at fixed flow Re·Pr does not contain μ. This is the channel-level version of the rack result in [parameters.md](parameters.md): viscosity costs pumping energy, not cooling performance, as long as the pump delivers the flow.
+
+```bash
+./build/mfsim cfd --case microchannel
+```
+
+```bash
+./build/mfsim cfd-viscosity --scales 1,2,4
+```
+
+The viewer's CFD scene shows the same quantities live for the microchannel and Poiseuille cases.
+
+![Pumping power in the viewer](screenshots/cfd_pumping.png)
 
 ## The CNN workload on the Navier–Stokes solver
 

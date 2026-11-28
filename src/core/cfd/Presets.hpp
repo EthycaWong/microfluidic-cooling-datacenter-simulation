@@ -14,6 +14,9 @@ struct Case {
     double timeScale = 1.0;      ///< reference time for runToSteady
     double tCold = 0.0, tHot = 1.0;
     std::string reynoldsNote;    ///< e.g. "Re = 100" or "Ra = 1e5, Pr = 0.71"
+    double rho = 1.0;            ///< density for pressures and powers (kg/m^3; 1 in non-dimensional cases)
+    double depth = 1.0;          ///< out-of-plane depth of one physical channel, m (2-D results x depth)
+    int channels = 1;            ///< identical channels per device (50 in the GPU)
 };
 
 /// Names: "lid-cavity", "heated-cavity", "rayleigh-benard", "mixed-convection",

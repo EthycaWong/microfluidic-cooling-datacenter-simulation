@@ -120,6 +120,9 @@ Case makeCase(const std::string& name, double value, int n) {
         p.top = fixedT(65.0);
         c.velocityScale = um;
         c.timeScale = p.lx / um;
+        c.rho = w.rho;
+        c.depth = 500e-6;   // channel depth (the slice is the 200 um gap seen from above)
+        c.channels = 50;
         c.tCold = 35.0;
         c.tHot = 65.0;
         c.reynoldsNote = "Re_Dh = " + fmt("%.0f", um * 2 * p.ly / p.nu) + ", water at 40 C";

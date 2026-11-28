@@ -326,6 +326,62 @@ double NavierStokes2D::wallHeatInput() const {
     return q;
 }
 
+// ---- mechanical energy and momentum budgets --------------------------------------------------------
+double NavierStokes2D::viscousDissipation(double rho) const {
+    const int nx = p_.nx, ny = p_.ny;
+    double phi = 0.0;
+    // normal strain rates at cell centres (exact on the staggered grid)
+    for (int i = 1; i <= nx; ++i)
+        for (int j = 1; j <= ny; ++j) {
+            const double ux = (U(i, j) - U(i - 1, j)) / dx_, vy = (V(i, j) - V(i, j - 1)) / dy_;
+            phi += 2.0 * (ux * ux + vy * vy) * dx_ * dy_;
+        }
+    // shear strain at cell corners (i dx, j dy); wall corners use the ghost values (wall shear)
+    for (int i = 0; i <= nx; ++i)
+        for (int j = 0; j <= ny; ++j) {
+            const double uy = (U(i, j + 1) - U(i, j)) / dy_;
+            const double vx = (V(i + 1, j) - V(i, j)) / dx_;
+            const double w = (i == 0 || i == nx ? 0.5 : 1.0) * (j == 0 || j == ny ? 0.5 : 1.0);
+            phi += w * (uy + vx) * (uy + vx) * dx_ * dy_;
+        }
+    return rho * p_.nu * phi;
+}
+
+ChannelBudget NavierStokes2D::channelBudget(double rho) const {
+    const int nx = p_.nx, ny = p_.ny;
+    ChannelBudget b;
+    const double h = p_.ly;
+    double pin = 0, pout = 0;
+    for (int j = 1; j <= ny; ++j) {
+        // face pressures: linear extrapolation from the first two cells at the inlet; p = 0 at an outflow
+        const double pi = rho * (P(1, j) + 0.5 * (P(1, j) - P(2, j)));
+        const double po = p_.right.velocity == VelocityBC::Outflow ? 0.0 : rho * (P(nx, j) + 0.5 * (P(nx, j) - P(nx - 1, j)));
+        const double ui = U(0, j), uo = U(nx, j);
+        pin += pi * dy_;
+        pout += po * dy_;
+        b.flowPerDepth += ui * dy_;
+        b.pumpingPerDepth += (pi * ui - po * uo) * dy_;
+        b.kineticInPerDepth += 0.5 * rho * ui * ui * ui * dy_;
+        b.kineticOutPerDepth += 0.5 * rho * uo * uo * uo * dy_;
+        b.momentumInPerDepth += rho * ui * ui * dy_;
+        b.momentumOutPerDepth += rho * uo * uo * dy_;
+    }
+    b.pInlet = pin / h;
+    b.pOutlet = pout / h;
+    b.dp = b.pInlet - b.pOutlet;
+    // wall friction on the fluid (both walls), from the wall velocity gradient
+    for (int i = 0; i <= nx; ++i) {
+        const double w = (i == 0 || i == nx) ? 0.5 : 1.0;
+        const double tb = rho * p_.nu * (U(i, 1) - U(i, 0)) / dy_;           // bottom wall
+        const double tt = rho * p_.nu * (U(i, ny) - U(i, ny + 1)) / dy_;     // top wall
+        b.wallShearForcePerDepth += w * (tb + tt) * dx_;
+    }
+    b.dissipationPerDepth = viscousDissipation(rho);
+    b.dpViscous = b.wallShearForcePerDepth / h;
+    b.dpInertial = (b.momentumOutPerDepth - b.momentumInPerDepth) / h;
+    return b;
+}
+
 // ---- pressure solve: (-lap) p = -rhs, Jacobi-preconditioned conjugate gradients -------------------
 void NavierStokes2D::applyPressureBC(std::vector<double>& p) const {
     const int nx = p_.nx, ny = p_.ny;

@@ -144,6 +144,20 @@ The recorded PyTorch job (section 11) also drives the first-principles solver:
 - **PG25 under the same job and flow:** the rib wall peaks at **92.8 °C** (chip model 88.9 °C), against 83.1 °C with water, and the training-phase mean rises from 63.0 to 68.7 °C. The Navier-Stokes solution confirms what the reduced model found: glycol's poorer thermal properties cost cooling performance under a real workload.
 - **The water responds to the workload within milliseconds:** the transit time is about 12 ms. Wall temperatures therefore follow every burst of the on-demand scanning phase, while the loop-level thermal mass (section 9) smooths the slower plant response.
 
+## 15. Pumping power and the viscous share of the pressure drop (Navier-Stokes)
+
+![Pumping power](fig15_cfd_pumping.png)
+
+The Navier-Stokes solver reports what it costs to push the coolant through the channel, two independent ways:
+- **Pressure work** Δp·Q at the channel ends: the hydraulic power the pump must deliver to this channel.
+- **Viscous dissipation** Φ = μ(2u_x² + 2v_y² + (u_y + v_x)²) integrated over the field: the rate at which friction turns that work into heat. The mechanical energy balance says pressure work + kinetic-energy flux in − out = dissipation; the solver closes it to 0.4 % in the microchannel and to about 1e-5 for fully developed Poiseuille flow.
+- The x-momentum balance splits Δp into a **viscous part** (wall shear stress, friction) and an **inertial part** (the momentum flux needed to reshape the flat inlet profile into a parabola).
+
+At the design flow (water, Re_Dh 1014) the channel needs Δp = 7.35 kPa, **93 % of it viscous**. Pumping power is 1.23 mW per channel, **0.061 W per GPU**. With the rib walls held at 65 °C the water takes 411 W per GPU, so the channel itself moves several thousand watts of heat per watt of pumping.
+The reduced chip model's 3-D duct gives 13.5 kPa (9.6 friction + 1.8 developing + 2.1 headers) and 0.112 W per GPU. The 2-D slice is lower because it leaves out friction on the channel floor and cover and the header losses.
+
+**Viscosity sweep at fixed flow** (only μ changes): from 1× to 4× viscosity, Δp and pumping power rise 3.62× (not quite 4×: the inertial part and the extra friction of the developing profile do not scale with μ), the viscous share rises to 98 %, and the heat taken from the walls changes by only -2.9 %. **In the microchannel the flow is viscosity dominated, so viscosity sets the pumping cost almost one-for-one, while at fixed flow heat transfer hardly depends on it.** Whether that matters for energy depends on the rest of the loop: section 6 shows the rack-level picture.
+
 ## Limitations
 
 - **Assumed values:** the hotspot pattern, idle powers, and the cold-plate, quick-disconnect, CDU, dry-cooler and pump curves are assumptions; see [parameters.md](../parameters.md).

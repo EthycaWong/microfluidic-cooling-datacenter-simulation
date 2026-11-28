@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import re
 import math
 import shutil
 import subprocess
@@ -144,6 +145,10 @@ def run_experiments() -> None:
     (cfd / "rb_nu.csv").write_text("\n".join(rb_rows) + "\n")
     mfsim("cfd", "--case", "duct", "--width", "200e-6", "--height", "500e-6", "--n", "64", "--out", str(cfd / "duct"))
     mfsim("cfd", "--case", "microchannel", "--out", str(cfd / "microchannel"))
+
+    print("pumping power vs viscosity on the Navier-Stokes microchannel (about 40 s) ...")
+    mfsim("cfd-viscosity", "--scales", "1,1.5,2,3,4", "--n", "10", "--out", str(cfd / "viscosity"))
+    (cfd / "chip_info.txt").write_text(mfsim("info"))
 
     if (ROOT / "results" / "ml" / "activity_trace.csv").exists():
         print("CNN job on the Navier-Stokes microchannel (about 1.5 min) ...")
@@ -715,6 +720,69 @@ def fig_cfd_job(facts: dict) -> str | None:
     return save(fig, "fig14_cfd_cnn_job.png")
 
 
+def fig_cfd_pumping(facts: dict) -> str | None:
+    d = RES / "cfd"
+    if not (d / "viscosity" / "viscosity.csv").exists():
+        return None
+    v = table(d / "viscosity" / "viscosity.csv")
+    mu = col(v, "mu_scale")
+    dp, dpv, dpi = col(v, "dp_Pa") / 1e3, col(v, "dp_viscous_Pa") / 1e3, col(v, "dp_inertial_Pa") / 1e3
+    pump, heat = col(v, "pump_W_per_gpu"), col(v, "heat_W_per_gpu")
+    info = (d / "chip_info.txt").read_text()
+    m = re.search(r"friction (\d+) Pa \+ developing (\d+) Pa \+ headers (\d+) Pa = (\d+) Pa", info)
+    chip = [float(x) / 1e3 for x in m.groups()] if m else None
+    hp = re.search(r"Hydraulic power through the channels: ([\d.]+) W", info)
+    fig, axs = plt.subplots(1, 3, figsize=(17, 5.2))
+    ax = axs[0]
+    w = 0.35 * np.minimum(np.diff(mu, prepend=0)[1:].min() if len(mu) > 1 else 1, 1)
+    ax.bar(mu, dpv, w, color="#2563eb", label="viscous (wall friction)")
+    ax.bar(mu, dpi, w, bottom=dpv, color="#f59e0b", label="inertial (profile development)")
+    ax.plot(mu, dp[0] * mu, color="#111827", ls="--", lw=1, label="Δp ∝ μ")
+    for x, y, sh in zip(mu, dp, col(v, "viscous_share")):
+        ax.text(x, y + 0.4, f"{100 * sh:.0f} %", ha="center", fontsize=8)
+    ax.set_xlabel("viscosity multiplier (fixed flow 0.5 L/min per GPU)")
+    ax.set_ylabel("channel pressure drop (kPa)")
+    ax.set_title("Navier-Stokes Δp splits into viscous + inertial\n(labels: viscous share)")
+    ax.legend(fontsize=8)
+    ax = axs[1]
+    ax.plot(mu, pump, "o-", color="#dc2626", label="pumping power Δp·Q")
+    ax.plot(mu, col(v, "dissipation_W_per_gpu"), "s--", color="#7c3aed", ms=4, label="viscous dissipation ∫Φ dV")
+    ax.set_xlabel("viscosity multiplier")
+    ax.set_ylabel("W per GPU (50 channels)")
+    a2 = ax.twinx()
+    a2.plot(mu, heat, "^-", color="#059669", label="heat into the water")
+    a2.set_ylim(0, heat.max() * 1.2)
+    a2.set_ylabel("heat into the water, W per GPU", color="#059669")
+    a2.grid(False)
+    ax.set_title("Pumping power follows μ; heat transfer barely moves")
+    h1, l1 = ax.get_legend_handles_labels()
+    h2, l2 = a2.get_legend_handles_labels()
+    ax.legend(h1 + h2, l1 + l2, fontsize=8, loc="center right")
+    ax = axs[2]
+    labels, vals, cols = ["2-D NS slice"], [dp[0]], ["#2563eb"]
+    fd = dpv[0]
+    if chip:
+        labels += ["3-D chip model"]
+    ax.bar([0], [dpv[0]], 0.6, color="#2563eb")
+    ax.bar([0], [dpi[0]], 0.6, bottom=[dpv[0]], color="#f59e0b")
+    if chip:
+        ax.bar([1], [chip[0]], 0.6, color="#2563eb", label="fully developed friction")
+        ax.bar([1], [chip[1]], 0.6, bottom=[chip[0]], color="#f59e0b", label="developing flow")
+        ax.bar([1], [chip[2]], 0.6, bottom=[chip[0] + chip[1]], color="#9ca3af", label="headers")
+        ax.text(1, chip[3] + 0.3, f"{chip[3]:.1f} kPa", ha="center", fontsize=9)
+    ax.text(0, dp[0] + 0.3, f"{dp[0]:.1f} kPa", ha="center", fontsize=9)
+    ax.set_xticks(range(len(labels)), labels)
+    ax.set_ylabel("kPa")
+    ax.set_title("Same channel, two models (water, 1×)")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    facts["pump"] = {"mu": mu.tolist(), "dp": (dp * 1e3).tolist(), "share": col(v, "viscous_share").tolist(),
+                     "pump": pump.tolist(), "heat": heat.tolist(), "diss": col(v, "dissipation_W_per_gpu").tolist(),
+                     "re": col(v, "re").tolist(), "eerr": col(v, "energy_err").tolist(),
+                     "chip": chip, "chip_pump": float(hp.group(1)) if hp else None}
+    return save(fig, "fig15_cfd_pumping.png")
+
+
 def fig_ml(facts: dict) -> str | None:
     src = ROOT / "results" / "ml" / "report.png"
     if not src.exists():
@@ -985,6 +1053,38 @@ def write_report(figs: dict, f: dict) -> None:
                  "temperatures therefore follow every burst of the on-demand scanning phase, while the loop-level "
                  "thermal mass (section 9) smooths the slower plant response.\n")
 
+    if "pump" in figs:
+        pp = f["pump"]
+        L.append("## 15. Pumping power and the viscous share of the pressure drop (Navier-Stokes)\n")
+        L.append(f"![Pumping power]({figs['pump']})\n")
+        L.append("The Navier-Stokes solver reports what it costs to push the coolant through the channel, two independent ways:")
+        L.append("- **Pressure work** Δp·Q at the channel ends: the hydraulic power the pump must deliver to this channel.")
+        L.append("- **Viscous dissipation** Φ = μ(2u_x² + 2v_y² + (u_y + v_x)²) integrated over the field: the rate at "
+                 "which friction turns that work into heat. The mechanical energy balance says pressure work + kinetic-energy "
+                 f"flux in − out = dissipation; the solver closes it to {100 * abs(pp['eerr'][0]):.1f} % in the microchannel "
+                 "and to about 1e-5 for fully developed Poiseuille flow.")
+        L.append("- The x-momentum balance splits Δp into a **viscous part** (wall shear stress, friction) and an "
+                 "**inertial part** (the momentum flux needed to reshape the flat inlet profile into a parabola).\n")
+        i1 = 0
+        L.append(f"At the design flow (water, Re_Dh {pp['re'][i1]:.0f}) the channel needs Δp = {pp['dp'][i1] / 1e3:.2f} kPa, "
+                 f"**{100 * pp['share'][i1]:.0f} % of it viscous**. Pumping power is {pp['pump'][i1] * 1e3 / 50:.2f} mW per "
+                 f"channel, **{pp['pump'][i1]:.3f} W per GPU**. With the rib walls held at 65 °C the water takes "
+                 f"{pp['heat'][i1]:.0f} W per GPU, so the channel itself moves several thousand watts of heat per watt of "
+                 "pumping.")
+        if pp["chip"]:
+            c3 = pp["chip"]
+            L.append(f"The reduced chip model's 3-D duct gives {c3[3]:.1f} kPa ({c3[0]:.1f} friction + {c3[1]:.1f} "
+                     f"developing + {c3[2]:.1f} headers) and {pp['chip_pump']:.3f} W per GPU. The 2-D slice is lower "
+                     "because it leaves out friction on the channel floor and cover and the header losses.")
+        j = len(pp["mu"]) - 1
+        L.append(f"\n**Viscosity sweep at fixed flow** (only μ changes): from 1× to {pp['mu'][j]:.0f}× viscosity, Δp and "
+                 f"pumping power rise {pp['dp'][j] / pp['dp'][0]:.2f}× (not quite {pp['mu'][j]:.0f}×: the inertial part and the extra "
+                 f"friction of the developing profile do not scale with μ), the viscous share rises to {100 * pp['share'][j]:.0f} %, and the heat taken "
+                 f"from the walls changes by only {100 * (pp['heat'][j] / pp['heat'][0] - 1):+.1f} %. **In the microchannel "
+                 "the flow is viscosity dominated, so viscosity sets the pumping cost almost one-for-one, while at fixed "
+                 "flow heat transfer hardly depends on it.** Whether that matters for energy depends on the rest of the "
+                 "loop: section 6 shows the rack-level picture.\n")
+
     L.append("## Limitations\n")
     L.append("- **Assumed values:** the hotspot pattern, idle powers, and the cold-plate, quick-disconnect, CDU, "
              "dry-cooler and pump curves are assumptions; see [parameters.md](../parameters.md).")
@@ -1013,6 +1113,9 @@ def main() -> None:
     cj = fig_cfd_job(facts)
     if cj:
         figs["cfdjob"] = cj
+    pm = fig_cfd_pumping(facts)
+    if pm:
+        figs["pump"] = pm
     ml = fig_ml(facts)
     if ml:
         figs["ml"] = ml

@@ -129,3 +129,50 @@ TEST_CASE("CNN-style job driving the Navier-Stokes microchannel: walls follow th
     CHECK(std::abs(busyWall - chipBusy) < 8.0);                 // independent models agree within a few K
     std::remove(path.c_str());
 }
+
+TEST_CASE("Pumping power: pressure work equals viscous dissipation; Poiseuille drop is all viscous") {
+    for (bool parabolic : {true, false}) {
+        Case c = makeCase("poiseuille", 100, 12);
+        c.params.left.parabolic = parabolic;
+        NavierStokes2D s(c.params);
+        REQUIRE(s.runToSteady(1e-6, c.timeScale, 400000));
+        const ChannelBudget b = s.channelBudget(1.0);
+        // mechanical energy: dp Q + KE in - KE out = integral of viscous dissipation
+        CHECK(std::abs(b.energyBalanceError()) < 0.01);
+        // x-momentum: dp h = wall shear + momentum flux out - in
+        CHECK(std::abs(b.momentumBalanceError(c.params.ly)) < 0.01);
+        CHECK(b.pumpingPerDepth == doctest::Approx(b.dp * b.flowPerDepth).epsilon(0.01));
+        const double fd = 12.0 * c.params.nu * 1.0 * c.params.lx / (c.params.ly * c.params.ly); // 12 mu U L / h^2
+        if (parabolic) { // fully developed from the inlet: the whole drop is wall friction
+            CHECK(b.dp == doctest::Approx(fd).epsilon(0.02));
+            CHECK(b.viscousShare() == doctest::Approx(1.0).epsilon(0.01));
+        } else { // uniform inlet: the profile must be accelerated, an inertial (and extra viscous) cost
+            CHECK(b.dp > 1.1 * fd);
+            CHECK(b.dpInertial > 0.03 * b.dp);
+            CHECK(b.viscousShare() > 0.85);
+        }
+    }
+}
+
+TEST_CASE("Microchannel at fixed flow: pressure drop and pumping power scale with viscosity, heat barely changes") {
+    double dp1 = 0, pump1 = 0, heat1 = 0;
+    for (double sc : {1.0, 2.0}) {
+        Case c = makeCase("microchannel", 1.667, 8);
+        c.params.nu *= sc;
+        NavierStokes2D s(c.params);
+        REQUIRE(s.runToSteady(1e-5, c.timeScale, 2000000));
+        const ChannelBudget b = s.channelBudget(c.rho);
+        const double heat = s.wallHeatFlux(2) + s.wallHeatFlux(3);
+        CHECK(std::abs(b.energyBalanceError()) < 0.02);
+        CHECK(b.viscousShare() > 0.9); // laminar microchannel: viscosity dominated
+        if (sc == 1.0) {
+            dp1 = b.dp; pump1 = b.pumpingPerDepth; heat1 = heat;
+            CHECK(b.pumpingPerDepth * c.depth * c.channels == doctest::Approx(0.06).epsilon(0.15)); // ~0.06 W per GPU
+        } else {
+            CHECK(b.dp / dp1 > 1.75);  // nearly proportional to viscosity (inertial part does not scale)
+            CHECK(b.dp / dp1 < 2.0);
+            CHECK(b.pumpingPerDepth / pump1 == doctest::Approx(b.dp / dp1).epsilon(0.01)); // same flow
+            CHECK(heat / heat1 == doctest::Approx(1.0).epsilon(0.05)); // Re Pr fixed: heat transfer ~unchanged
+        }
+    }
+}

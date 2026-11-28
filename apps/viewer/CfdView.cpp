@@ -377,6 +377,25 @@ void drawCfdReadouts(CfdApp& c, const ViewerState& s, Rectangle a) {
         (void)L;
         row(nms[k], v);
     }
+    if (q.right.velocity == VelocityBC::Outflow && q.left.u > 0) {
+        // Channel flow: what it costs to pump, and where the pressure drop goes.
+        const ChannelBudget b = sv.channelBudget(c.kase.rho);
+        y += 8;
+        drawText(s, "Pumping power (mechanical energy)", x, y, 16, kHead);
+        y += 24;
+        const bool real = c.kase.channels > 1;
+        row("pressure drop", real ? f1("%.4g kPa", b.dp / 1e3) : f1("%.4g", b.dp));
+        row("viscous / inertial", f1("%.1f %%", 100 * b.viscousShare()) + f1(" / %.1f %%", 100 * b.dpInertial / b.dp));
+        if (real) {
+            row("pump power, one channel", f1("%.4g mW", b.pumpingPerDepth * c.kase.depth * 1e3));
+            row(f1("pump power, GPU (%.0f ch.)", c.kase.channels), f1("%.4g W", b.pumpingPerDepth * c.kase.depth * c.kase.channels));
+        } else {
+            row("pump power (dp Q)", f1("%.4g", b.pumpingPerDepth));
+        }
+        row("viscous dissipation", real ? f1("%.4g mW", b.dissipationPerDepth * c.kase.depth * 1e3) : f1("%.4g", b.dissipationPerDepth));
+        row("energy balance error", f1("%.1e", b.energyBalanceError()),
+            std::abs(b.energyBalanceError()) < 0.02 ? Color{120, 230, 150, 255} : Color{255, 200, 120, 255});
+    }
     if (c.job && c.jobState >= 2) {
         y += 8;
         drawText(s, "CNN job on the walls", x, y, 16, kHead);
