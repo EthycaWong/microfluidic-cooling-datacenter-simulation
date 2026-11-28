@@ -108,8 +108,28 @@ Pumping power follows viscosity almost one-for-one: 3.6× at 4× μ, slightly le
 ./build/mfsim cfd --case microchannel
 ```
 
+**Glycol mixtures** (`--coolants water,PG25,PG40,EG25`): real properties at 40 °C, same flow, multiplier 1×:
+
+| Coolant | μ (mPa·s) | Pr | Re_Dh | Δp (kPa) | viscous share | pumping, W per GPU | heat, W per GPU |
+|---|---|---|---|---|---|---|---|
+| water | 0.65 | 4.3 | 1014 | 7.35 | 93.1 % | 0.061 | 411 |
+| EG25 | 1.20 | 9.2 | 570 | 12.77 | 95.9 % | 0.106 | 343 |
+| PG25 | 1.38 | 11.3 | 488 | 14.55 | 96.5 % | 0.121 | 338 |
+| PG40 | 2.20 | 20.2 | 309 | 22.62 | 97.7 % | 0.189 | 299 |
+
+Comparing each glycol with water whose viscosity alone is raised to the same value separates the two effects:
+- **Pumping: a viscosity effect.** PG25 is 2.1× as viscous as water and needs 2.0× the pumping power. Water made equally viscous also needs 2.0×. All glycol points sit on the water-viscosity line.
+- **Heat: not a viscosity effect.** PG25 takes 18 % less heat from the walls than water. Water made equally viscous loses only 2 %. The rest comes from glycol's lower thermal conductivity and heat capacity.
+- Every glycol case is more than 95 % viscous, so the pressure drop is set almost entirely by wall friction.
+
+With glycols at 2× and 4× their own viscosity (for example a cold start), pumping keeps scaling with μ and heat keeps falling only by 1–2 %. PG40 at 4× reaches Re_Dh 77, 87.5 kPa and 0.73 W per GPU.
+
 ```bash
 ./build/mfsim cfd-viscosity --scales 1,2,4
+```
+
+```bash
+./build/mfsim cfd-viscosity --coolants water,PG25,PG40,EG25 --scales 1,2,4
 ```
 
 The viewer's CFD scene shows the same quantities live for the microchannel and Poiseuille cases.

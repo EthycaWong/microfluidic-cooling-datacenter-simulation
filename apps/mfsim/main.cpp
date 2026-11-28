@@ -1050,29 +1050,40 @@ int cmdCfd(const Args& a) {
 /// (density, cp, k fixed), as in the rack-level experiment.
 int cmdCfdViscosity(const Args& a) {
     const std::vector<double> scales = parseList(a.get("scales", "1,2,4"));
+    std::vector<std::string> coolants;
+    {
+        std::stringstream ss(a.get("coolants", a.get("coolant", "water")));
+        for (std::string t; std::getline(ss, t, ',');) if (!t.empty()) coolants.push_back(t);
+    }
     const std::string out = a.get("out", "results/cfd_viscosity");
     std::filesystem::create_directories(out);
     auto f = openCsv(out + "/viscosity.csv");
-    f << "mu_scale,re,dp_Pa,dp_viscous_Pa,dp_inertial_Pa,viscous_share,pump_W_per_gpu,dissipation_W_per_gpu,"
-         "heat_W_per_gpu,outlet_C,energy_err,momentum_err\n";
-    std::printf("Navier-Stokes microchannel, fixed flow %.3f m/s, walls 65 C, inlet 35 C; viscosity only changes.\n",
-                a.num("velocity", 1.667));
-    std::printf(" mu   Re_Dh   dp kPa  viscous  inertial   pump W/GPU  dissip W/GPU  heat W/GPU  outlet C\n");
-    for (double sc : scales) {
-        cfd::Case c = cfd::makeCase("microchannel", a.num("velocity", 1.667), static_cast<int>(a.num("n", 10)));
-        c.params.nu *= sc;
-        cfd::NavierStokes2D s(c.params);
-        s.runToSteady(1e-5, c.timeScale, 2000000);
-        const cfd::ChannelBudget b = s.channelBudget(c.rho);
-        const double scale = c.depth * c.channels;
-        const double heat = (s.wallHeatFlux(2) + s.wallHeatFlux(3)) * c.params.lx * scale; // both walls, W per GPU
-        const double re = c.velocityScale * 2.0 * c.params.ly / c.params.nu;
-        std::printf(" %3.1f %7.0f %8.3f %7.1f%% %8.1f%% %12.4f %12.4f %11.1f %9.2f\n", sc, re, b.dp / 1e3, 100 * b.viscousShare(),
-                    100 * b.dpInertial / b.dp, b.pumpingPerDepth * scale, b.dissipationPerDepth * scale, heat,
-                    s.bulkTemperatureColumn(s.nx()));
-        f << sc << ',' << re << ',' << b.dp << ',' << b.dpViscous << ',' << b.dpInertial << ',' << b.viscousShare() << ','
-          << b.pumpingPerDepth * scale << ',' << b.dissipationPerDepth * scale << ',' << heat << ','
-          << s.bulkTemperatureColumn(s.nx()) << ',' << b.energyBalanceError() << ',' << b.momentumBalanceError(c.params.ly) << '\n';
+    f << "coolant,mu_scale,mu_Pa_s,rho,cp,k,pr,re,dp_Pa,dp_viscous_Pa,dp_inertial_Pa,viscous_share,pump_W_per_gpu,"
+         "dissipation_W_per_gpu,heat_W_per_gpu,outlet_C,energy_err,momentum_err\n";
+    const double vel = a.num("velocity", 1.667);
+    std::printf("Navier-Stokes microchannel, fixed flow %.3f m/s (0.5 L/min per GPU at 1.667), walls 65 C, inlet 35 C.\n"
+                "Properties at 40 C; the multiplier changes viscosity only.\n", vel);
+    std::printf(" coolant mu  mu mPa.s   Pr   Re_Dh   dp kPa  viscous  inertial  pump W/GPU  heat W/GPU  outlet C\n");
+    for (const std::string& cool : coolants) {
+        for (double sc : scales) {
+            cfd::Case c = cfd::makeCase("microchannel", vel, static_cast<int>(a.num("n", 10)), cool);
+            c.params.nu *= sc;
+            cfd::NavierStokes2D s(c.params);
+            s.runToSteady(1e-5, c.timeScale, 2000000);
+            const cfd::ChannelBudget b = s.channelBudget(c.rho);
+            const double scale = c.depth * c.channels;
+            const double heat = (s.wallHeatFlux(2) + s.wallHeatFlux(3)) * c.params.lx * scale; // both walls, W per GPU
+            const double re = c.velocityScale * 2.0 * c.params.ly / c.params.nu;
+            const double mu = c.params.nu * c.rho, cp = c.params.k / (c.params.alpha * c.rho);
+            const double pr = c.params.nu / c.params.alpha;
+            std::printf(" %-7s %3.1f %7.3f %6.2f %7.0f %8.3f %7.1f%% %8.1f%% %11.4f %11.1f %9.2f\n", cool.c_str(), sc, mu * 1e3, pr,
+                        re, b.dp / 1e3, 100 * b.viscousShare(), 100 * b.dpInertial / b.dp, b.pumpingPerDepth * scale, heat,
+                        s.bulkTemperatureColumn(s.nx()));
+            f << cool << ',' << sc << ',' << mu << ',' << c.rho << ',' << cp << ',' << c.params.k << ',' << pr << ',' << re << ','
+              << b.dp << ',' << b.dpViscous << ',' << b.dpInertial << ',' << b.viscousShare() << ',' << b.pumpingPerDepth * scale
+              << ',' << b.dissipationPerDepth * scale << ',' << heat << ',' << s.bulkTemperatureColumn(s.nx()) << ','
+              << b.energyBalanceError() << ',' << b.momentumBalanceError(c.params.ly) << '\n';
+        }
     }
     std::printf("wrote %s/viscosity.csv\n", out.c_str());
     return 0;
@@ -1180,7 +1191,7 @@ int usage() {
         "                        [--left-u X --left-v X --left-T X --left-q X --left-outflow --left-insulated ...]\n"
         "  mfsim cfd-job         [--config F] [--trace results/ml/activity_trace.csv] [--coolants water,PG25]\n"
         "                        [--velocity 1.667] [--n 12] [--dt 0.05]   CNN job driving the Navier-Stokes slice\n"
-        "  mfsim cfd-viscosity   [--scales 1,2,4] [--n 10]   pumping power, viscous share, heat vs viscosity (NS)\n"
+        "  mfsim cfd-viscosity   [--coolants water,PG25] [--scales 1,2,4] [--n 10]   pumping power, viscous share, heat (NS)\n"
         "  mfsim cosim           [--config F] [--trace results/ml/activity_trace.csv] [--coolants water,PG25]\n"
         "                        [--lead 60] [--tail 300] [--time-scale 1] [--job-servers 8] [--plant on|off]\n\n"
         "Levels: chip | server | rack (fixed 35 C supply) | plant (rack + CDU + dry cooler + trim chiller)\n"

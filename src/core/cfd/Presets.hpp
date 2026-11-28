@@ -22,7 +22,8 @@ struct Case {
 /// Names: "lid-cavity", "heated-cavity", "rayleigh-benard", "mixed-convection",
 ///        "microchannel", "poiseuille". `value` is Re (lid, mixed, poiseuille), Ra (heated, RB) or
 ///        the mean inlet velocity in m/s (microchannel); <= 0 picks the default. n = cells on the short side.
-Case makeCase(const std::string& name, double value = -1.0, int n = -1);
+///        `coolant` ("water", "PG25", "EG25", ...) sets the microchannel fluid's real properties at 40 C.
+Case makeCase(const std::string& name, double value = -1.0, int n = -1, const std::string& coolant = "water");
 std::vector<std::string> caseNames();
 
 } // namespace mf::cfd

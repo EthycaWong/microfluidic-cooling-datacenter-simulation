@@ -49,7 +49,7 @@ All numbers come from the simulation; the [results report](docs/report/REPORT.md
 | Real coolants? | **PG25 costs about 4× the pumping and 2.2× the cooling electricity of water.** Lower conductivity (−23 %) and heat capacity mean 55 % more flow on top of higher viscosity. PG40 costs about 4.5× the cooling electricity. |
 | Water use? | **Zero evaporation.** An evaporative tower would use about 9.5 L/h for the same heat. The trade-off is electricity on hot days: partial PUE is 1.010 at 25 °C, 1.074 at 30 °C and 1.134 at 40 °C. |
 | A full day (16–32 °C, afternoon peak load)? | 113 kWh IT, 4.2 kWh cooling, partial PUE 1.037, 0 L of water (a tower would evaporate about 124 L). |
-| Pumping power in the Navier–Stokes channel? Viscosity dominated? | **Yes, viscosity dominated.** In the 2-D Navier–Stokes microchannel, pumping power is Δp·Q = 1.23 mW per channel (**0.061 W per GPU**), confirmed by the integrated viscous dissipation (energy balance closes to 0.4 %). Of the 7.35 kPa drop, **93 % is wall friction** and 7 % inertial (reshaping the inlet profile). At 4× viscosity and the same flow, Δp and pumping power rise 3.6×, while heat transfer changes by only −3 %. |
+| Pumping power in the Navier–Stokes channel? Viscosity dominated? | **Yes, viscosity dominated.** In the 2-D Navier–Stokes microchannel, pumping power is Δp·Q = 1.23 mW per channel (**0.061 W per GPU**), confirmed by the integrated viscous dissipation (energy balance closes to 0.4 %). Of the 7.35 kPa drop, **93 % is wall friction** and 7 % inertial (reshaping the inlet profile). At 4× viscosity and the same flow, Δp and pumping power rise 3.6×, while heat transfer changes by only −3 %. With PG25 at the same flow, pumping doubles (purely a viscosity effect) and heat transfer falls 18 %, of which only 2 % is due to viscosity; the rest is glycol's lower conductivity and heat capacity. |
 | The ML job on the Navier–Stokes solver? | The CNN's activity drives the hot rib walls of a Navier–Stokes microchannel. The rib wall peaks at **83.1 °C** with water against 81.7 °C in the chip model, and **92.8 °C** with PG25 against 88.9 °C. Two independent models agree, and energy is conserved exactly over the job. |
 | A real ML job? | The PyTorch CNN reaches 99.35 % on MNIST. With constant flow, cooling barely follows the job. **Variable flow with load feedforward** cuts cooling energy 36 % and keeps PG25 below 85 °C; feedback-only control overshot to 116 °C. |
 
@@ -276,7 +276,7 @@ Useful flags: `--scene cfd --cfd-case rayleigh-benard`, `--scene charts`, `--spe
 | `mfsim uneven-load` | Half the rack busy, direct vs reverse return |
 | `mfsim hydraulics` | Loop pressure budget, pump and system curves |
 | `mfsim cfd-job --coolants water,PG25` | The recorded CNN job driving the Navier–Stokes microchannel walls, compared with the chip model |
-| `mfsim cfd-viscosity --scales 1,2,4` | Navier–Stokes microchannel at fixed flow: Δp, viscous / inertial split, pumping power, dissipation and heat at each viscosity |
+| `mfsim cfd-viscosity --coolants water,PG25 --scales 1,2,4` | Navier–Stokes microchannel at fixed flow: Δp, viscous / inertial split, pumping power, dissipation and heat at each viscosity |
 | `mfsim cfd --case heated-cavity --value 1e5` | 2-D Navier–Stokes + energy case. Wall overrides: `--left-u`, `--top-T`, `--bottom-insulated`, `--right-outflow`, … Also `--case duct` for the fully developed check |
 | `mfsim cosim --trace results/ml/activity_trace.csv` | Replay a recorded ML job on the rack and plant |
 

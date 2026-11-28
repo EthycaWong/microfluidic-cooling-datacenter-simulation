@@ -147,7 +147,8 @@ def run_experiments() -> None:
     mfsim("cfd", "--case", "microchannel", "--out", str(cfd / "microchannel"))
 
     print("pumping power vs viscosity on the Navier-Stokes microchannel (about 40 s) ...")
-    mfsim("cfd-viscosity", "--scales", "1,1.5,2,3,4", "--n", "10", "--out", str(cfd / "viscosity"))
+    mfsim("cfd-viscosity", "--coolants", "water,PG25,PG40,EG25", "--scales", "1,1.5,2,3,4", "--n", "10",
+          "--out", str(cfd / "viscosity"))
     (cfd / "chip_info.txt").write_text(mfsim("info"))
 
     if (ROOT / "results" / "ml" / "activity_trace.csv").exists():
@@ -724,7 +725,8 @@ def fig_cfd_pumping(facts: dict) -> str | None:
     d = RES / "cfd"
     if not (d / "viscosity" / "viscosity.csv").exists():
         return None
-    v = table(d / "viscosity" / "viscosity.csv")
+    allrows = table(d / "viscosity" / "viscosity.csv")
+    v = [r for r in allrows if r.get("coolant", "water") == "water"]
     mu = col(v, "mu_scale")
     dp, dpv, dpi = col(v, "dp_Pa") / 1e3, col(v, "dp_viscous_Pa") / 1e3, col(v, "dp_inertial_Pa") / 1e3
     pump, heat = col(v, "pump_W_per_gpu"), col(v, "heat_W_per_gpu")
@@ -732,7 +734,7 @@ def fig_cfd_pumping(facts: dict) -> str | None:
     m = re.search(r"friction (\d+) Pa \+ developing (\d+) Pa \+ headers (\d+) Pa = (\d+) Pa", info)
     chip = [float(x) / 1e3 for x in m.groups()] if m else None
     hp = re.search(r"Hydraulic power through the channels: ([\d.]+) W", info)
-    fig, axs = plt.subplots(1, 3, figsize=(17, 5.2))
+    fig, axs = plt.subplots(1, 4, figsize=(23, 5.4))
     ax = axs[0]
     w = 0.35 * np.minimum(np.diff(mu, prepend=0)[1:].min() if len(mu) > 1 else 1, 1)
     ax.bar(mu, dpv, w, color="#2563eb", label="viscous (wall friction)")
@@ -775,11 +777,36 @@ def fig_cfd_pumping(facts: dict) -> str | None:
     ax.set_ylabel("kPa")
     ax.set_title("Same channel, two models (water, 1×)")
     ax.legend(fontsize=8)
+    # glycols: real properties vs water with only its viscosity raised
+    ax = axs[3]
+    wmu = col(v, "mu_Pa_s") * 1e3
+    ax.plot(wmu, col(v, "heat_W_per_gpu"), "o-", color="#2563eb", label="heat: water, viscosity only raised")
+    a2 = ax.twinx()
+    a2.plot(wmu, pump, "o--", color="#2563eb", alpha=0.5, label="pumping: water, viscosity only")
+    gly = {"PG25": "#dc2626", "PG40": "#7f1d1d", "EG25": "#d97706"}
+    glyfacts = {}
+    for name, c in gly.items():
+        g = [r for r in allrows if r.get("coolant") == name and r["mu_scale"] == 1.0]
+        if not g:
+            continue
+        r = g[0]
+        ax.plot(r["mu_Pa_s"] * 1e3, r["heat_W_per_gpu"], "^", ms=10, color=c, label=f"heat: {name} (real properties)")
+        a2.plot(r["mu_Pa_s"] * 1e3, r["pump_W_per_gpu"], "s", ms=7, mfc="none", color=c)
+        ax.annotate(name, (r["mu_Pa_s"] * 1e3, r["heat_W_per_gpu"]), textcoords="offset points", xytext=(6, -12), fontsize=8)
+        glyfacts[name] = r
+    ax.set_xlabel("viscosity at 40 °C (mPa·s)")
+    ax.set_ylabel("heat into the coolant, W per GPU (walls 65 °C)")
+    ax.set_ylim(0, max(col(v, "heat_W_per_gpu")) * 1.2)
+    a2.set_ylabel("pumping W per GPU (dashed, open squares)")
+    a2.grid(False)
+    ax.set_title("Glycols: pumping follows viscosity,\nheat loss comes from k and c_p, not viscosity")
+    ax.legend(fontsize=7, loc="lower left")
     fig.tight_layout()
     facts["pump"] = {"mu": mu.tolist(), "dp": (dp * 1e3).tolist(), "share": col(v, "viscous_share").tolist(),
                      "pump": pump.tolist(), "heat": heat.tolist(), "diss": col(v, "dissipation_W_per_gpu").tolist(),
-                     "re": col(v, "re").tolist(), "eerr": col(v, "energy_err").tolist(),
-                     "chip": chip, "chip_pump": float(hp.group(1)) if hp else None}
+                     "re": col(v, "re").tolist(), "pr0": float(col(v, "pr")[0]), "eerr": col(v, "energy_err").tolist(),
+                     "chip": chip, "chip_pump": float(hp.group(1)) if hp else None, "gly": glyfacts,
+                     "wmu": wmu.tolist()}
     return save(fig, "fig15_cfd_pumping.png")
 
 
@@ -1084,6 +1111,29 @@ def write_report(figs: dict, f: dict) -> None:
                  "the flow is viscosity dominated, so viscosity sets the pumping cost almost one-for-one, while at fixed "
                  "flow heat transfer hardly depends on it.** Whether that matters for energy depends on the rest of the "
                  "loop: section 6 shows the rack-level picture.\n")
+        if pp["gly"]:
+            w0 = {"mu": pp["wmu"][0], "dp": pp["dp"][0], "pump": pp["pump"][0], "heat": pp["heat"][0]}
+            L.append("**Glycol mixtures at the same flow** (real properties at 40 °C, multiplier 1×):\n")
+            L.append("| Coolant | μ (mPa·s) | Pr | Re_Dh | Δp (kPa) | viscous share | pumping, W per GPU | heat, W per GPU |")
+            L.append("|---|---|---|---|---|---|---|---|")
+            L.append(f"| water | {w0['mu']:.2f} | {pp['pr0']:.1f} | {pp['re'][0]:.0f} | {w0['dp'] / 1e3:.2f} | "
+                     f"{100 * pp['share'][0]:.1f} % | {w0['pump']:.3f} | {w0['heat']:.0f} |")
+            for n, r in pp["gly"].items():
+                L.append(f"| {n} | {r['mu_Pa_s'] * 1e3:.2f} | {r['pr']:.1f} | {r['re']:.0f} | {r['dp_Pa'] / 1e3:.2f} | "
+                         f"{100 * r['viscous_share']:.1f} % | {r['pump_W_per_gpu']:.3f} | {r['heat_W_per_gpu']:.0f} |")
+            pg = pp["gly"].get("PG25")
+            if pg:
+                # water with its viscosity raised to PG25's: interpolate the water sweep
+                wh = float(np.interp(pg["mu_Pa_s"] * 1e3, pp["wmu"], pp["heat"]))
+                wp = float(np.interp(pg["mu_Pa_s"] * 1e3, pp["wmu"], pp["pump"]))
+                L.append(f"\nPG25 is {pg['mu_Pa_s'] * 1e3 / w0['mu']:.1f}× as viscous as water and needs "
+                         f"{pg['pump_W_per_gpu'] / w0['pump']:.1f}× the pumping power; water made equally viscous needs "
+                         f"{wp / w0['pump']:.1f}×, so **the glycol pumping penalty is a viscosity effect**. Heat is different: "
+                         f"PG25 takes {pg['heat_W_per_gpu']:.0f} W against {w0['heat']:.0f} W for water "
+                         f"({100 * (pg['heat_W_per_gpu'] / w0['heat'] - 1):+.0f} %), but water made equally viscous still "
+                         f"takes {wh:.0f} W ({100 * (wh / w0['heat'] - 1):+.0f} %). **Almost all of glycol's heat-transfer loss "
+                         "comes from its lower conductivity and heat capacity, not its viscosity.** Every glycol case "
+                         "stays above 96 % viscous.\n")
 
     L.append("## Limitations\n")
     L.append("- **Assumed values:** the hotspot pattern, idle powers, and the cold-plate, quick-disconnect, CDU, "

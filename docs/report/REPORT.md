@@ -158,6 +158,17 @@ The reduced chip model's 3-D duct gives 13.5 kPa (9.6 friction + 1.8 developing 
 
 **Viscosity sweep at fixed flow** (only μ changes): from 1× to 4× viscosity, Δp and pumping power rise 3.62× (not quite 4×: the inertial part and the extra friction of the developing profile do not scale with μ), the viscous share rises to 98 %, and the heat taken from the walls changes by only -2.9 %. **In the microchannel the flow is viscosity dominated, so viscosity sets the pumping cost almost one-for-one, while at fixed flow heat transfer hardly depends on it.** Whether that matters for energy depends on the rest of the loop: section 6 shows the rack-level picture.
 
+**Glycol mixtures at the same flow** (real properties at 40 °C, multiplier 1×):
+
+| Coolant | μ (mPa·s) | Pr | Re_Dh | Δp (kPa) | viscous share | pumping, W per GPU | heat, W per GPU |
+|---|---|---|---|---|---|---|---|
+| water | 0.65 | 4.3 | 1014 | 7.35 | 93.1 % | 0.061 | 411 |
+| PG25 | 1.38 | 11.3 | 488 | 14.55 | 96.5 % | 0.121 | 338 |
+| PG40 | 2.20 | 20.2 | 309 | 22.62 | 97.7 % | 0.189 | 299 |
+| EG25 | 1.20 | 9.2 | 570 | 12.77 | 95.9 % | 0.106 | 343 |
+
+PG25 is 2.1× as viscous as water and needs 2.0× the pumping power; water made equally viscous needs 2.0×, so **the glycol pumping penalty is a viscosity effect**. Heat is different: PG25 takes 338 W against 411 W for water (-18 %), but water made equally viscous still takes 403 W (-2 %). **Almost all of glycol's heat-transfer loss comes from its lower conductivity and heat capacity, not its viscosity.** Every glycol case stays above 96 % viscous.
+
 ## Limitations
 
 - **Assumed values:** the hotspot pattern, idle powers, and the cold-plate, quick-disconnect, CDU, dry-cooler and pump curves are assumptions; see [parameters.md](../parameters.md).

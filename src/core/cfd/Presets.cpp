@@ -16,7 +16,7 @@ std::vector<std::string> caseNames() {
     return {"lid-cavity", "heated-cavity", "rayleigh-benard", "mixed-convection", "microchannel", "poiseuille"};
 }
 
-Case makeCase(const std::string& name, double value, int n) {
+Case makeCase(const std::string& name, double value, int n, const std::string& coolant) {
     Case c;
     c.name = name;
     Params& p = c.params;
@@ -102,8 +102,7 @@ Case makeCase(const std::string& name, double value, int n) {
         // Plan-view slice of one silicon microchannel: the 200 um gap between two ribs, 20 mm long.
         // Ribs are silicon at a fixed hot temperature; water enters cold at 35 C. Real water properties.
         const double um = value > 0 ? value : 1.667; // mean velocity at 0.5 L/min per GPU
-        const WaterIAPWS water;
-        const FluidProps w = water.props(40.0);
+        const FluidProps w = makeCoolant(coolant)->props(40.0);
         p.lx = 20e-3;
         p.ly = 200e-6;
         p.ny = n > 0 ? n : 16;
@@ -125,8 +124,8 @@ Case makeCase(const std::string& name, double value, int n) {
         c.channels = 50;
         c.tCold = 35.0;
         c.tHot = 65.0;
-        c.reynoldsNote = "Re_Dh = " + fmt("%.0f", um * 2 * p.ly / p.nu) + ", water at 40 C";
-        c.description = "Microchannel slice: 200 um gap between hot silicon ribs (65 C), water in at 35 C";
+        c.reynoldsNote = "Re_Dh = " + fmt("%.0f", um * 2 * p.ly / p.nu) + ", " + coolant + " at 40 C";
+        c.description = "Microchannel slice: 200 um gap between hot silicon ribs (65 C), " + coolant + " in at 35 C";
     } else {
         throw std::runtime_error("unknown CFD case " + name);
     }
