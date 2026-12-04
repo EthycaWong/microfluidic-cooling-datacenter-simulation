@@ -75,6 +75,21 @@ void readChip(const json& j, ChipParams& c) {
         get(p, "dp_ref_kPa", cp.dpRefPa, 1e3);
         get(p, "laminar_fraction", cp.laminarFraction);
     }
+    if (j.contains("leakage")) {
+        const json& p = j["leakage"];
+        get(p, "enabled", c.leakage.enabled);
+        get(p, "ref_W", c.leakage.refW);
+        get(p, "ref_C", c.leakage.refC);
+        get(p, "beta_per_K", c.leakage.beta);
+    }
+    if (j.contains("throttle")) {
+        const json& p = j["throttle"];
+        get(p, "enabled", c.throttle.enabled);
+        get(p, "limit_C", c.throttle.limitC);
+        get(p, "hysteresis_K", c.throttle.hysteresisK);
+        get(p, "tau_s", c.throttle.tauS);
+        get(p, "min_cap", c.throttle.minCap);
+    }
     if (j.contains("cooling")) {
         const std::string m = j["cooling"].get<std::string>();
         c.mode = (m == "cold-plate") ? CoolingMode::ColdPlate : CoolingMode::Microchannel;

@@ -48,6 +48,31 @@ void DataCenter::solveSteady() {
     }
 }
 
+double DataCenter::designSupplyT(double targetC, double lo, double hi) {
+    const bool wasOn = plantOn_;
+    const double wasFixed = fixedSupply_;
+    auto peakAt = [&](double t) {
+        setPlantEnabled(false);
+        setFixedSupply(t);
+        rack_.solveSteady();
+        return rack_.hotspot().t;
+    };
+    double result = lo;
+    if (peakAt(lo) > targetC) result = lo;           // cannot meet the target even with cold coolant
+    else if (peakAt(hi) <= targetC) result = hi;
+    else {
+        for (int it = 0; it < 40 && hi - lo > 1e-3; ++it) {
+            const double mid = 0.5 * (lo + hi);
+            if (peakAt(mid) > targetC) hi = mid; else lo = mid;
+        }
+        result = lo;
+    }
+    fixedSupply_ = wasFixed;
+    setPlantEnabled(wasOn);
+    if (!wasOn) rack_.setSupplyT(wasFixed);
+    return result;
+}
+
 double DataCenter::coolingPower() const {
     double p = rack_.pumpPower();
     if (plantOn_) p += plant_.coolingPower();

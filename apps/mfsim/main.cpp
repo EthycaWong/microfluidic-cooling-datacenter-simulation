@@ -25,6 +25,8 @@
 #include <functional>
 #include <map>
 #include <sstream>
+#include "system/Climate.hpp"
+#include <set>
 #include <string>
 #include <vector>
 
@@ -708,6 +710,209 @@ int cmdClimateSweep(const Args& a) {
     return 0;
 }
 
+// ---------------------------------------------------------------------------------------------------
+/// Outdoor climate vs. GPU cooling technology. The same rack, CDU, dry cooler and trim chiller cool
+/// either microfluidic GPUs or conventional GPU cold plates; each system's supply setpoint is the
+/// warmest coolant that keeps its hottest GPU at the design target. GPU leakage rises with silicon
+/// temperature and GPUs throttle at the limit. Annual energy uses the HVAC bin method on a synthetic
+/// climate year; a hot day is also run over time.
+namespace {
+struct ClimateSystem { std::string key, label, config; };
+struct BinResult {
+    double outdoor = 0, supply = 0, peak = 0, itW = 0, leakW = 0, coolW = 0, chillerW = 0, fanW = 0, pumpW = 0;
+    double ppue = 1, throughput = 1;
+    int throttled = 0;
+};
+SimConfig climateSystemConfig(const ClimateSystem& s, const Args& a) {
+    SimConfig c = loadConfig(s.config);
+    c.level = "plant";
+    c.workload = WorkloadSpec{};
+    c.workload.type = "constant";
+    c.workload.u = a.num("load", 1.0);
+    c.serverWorkloads.clear();
+    c.server.gpu.leakage.enabled = a.get("leakage", "on") != "off";
+    c.server.gpu.throttle.enabled = a.get("throttle", "on") != "off";
+    c.server.gpu.throttle.limitC = a.num("limit", 85.0);
+    c.plant.weather.amplitudeK = 0.0;
+    return c;
+}
+BinResult solveBin(DataCenter& dc, double outdoor) {
+    dc.plant().setOutdoorMean(outdoor);
+    dc.solveSteady();
+    const PlantState& p = dc.plant().state();
+    const Rack& r = dc.rack();
+    BinResult b;
+    b.outdoor = outdoor;
+    b.supply = p.equipSupplyT;
+    b.peak = r.hotspot().t;
+    b.itW = r.itPower() + r.fanPower();
+    b.leakW = r.gpuLeakage();
+    b.coolW = dc.coolingPower();
+    b.chillerW = p.chillerPower;
+    b.fanW = p.fanPower;
+    b.pumpW = r.pumpPower() + p.facilityPumpPower;
+    b.ppue = dc.partialPue();
+    b.throughput = r.gpuThroughput();
+    b.throttled = r.throttledGpus();
+    return b;
+}
+} // namespace
+
+int cmdClimateCompare(const Args& a) {
+    std::vector<std::string> climates, chillers;
+    {
+        std::stringstream ss(a.get("climates", "cool,temperate,hot"));
+        for (std::string t; std::getline(ss, t, ',');) if (!t.empty()) climates.push_back(t);
+        const std::string ch = a.get("chiller", "both");
+        chillers = ch == "both" ? std::vector<std::string>{"on", "off"} : std::vector<std::string>{ch};
+    }
+    const double target = a.num("target", 80.0);
+    const std::string out = a.get("out", "results/climate_compare");
+    std::filesystem::create_directories(out);
+    const std::vector<ClimateSystem> systems = {
+        {"microfluidic", "Microfluidic GPUs (silicon microchannels)", a.get("micro-config", "configs/plant_baseline.json")},
+        {"cold-plate", "Conventional GPU cold plates", a.get("coldplate-config", "configs/plant_coldplate.json")}};
+
+    // Every outdoor temperature any climate visits (1 K bins), solved once per system and chiller mode.
+    std::map<std::string, std::vector<TemperatureBin>> climateBins;
+    std::set<long> allT;
+    for (const auto& name : climates) {
+        const ClimatePreset cp = climatePreset(name);
+        climateBins[name] = binHours(cp.hourlyYear(), 1.0);
+        for (const auto& b : climateBins[name]) allT.insert(std::lround(b.centerC));
+    }
+    auto fb = openCsv(out + "/bins.csv");
+    fb << "system,chiller,outdoor_C,supply_C,peak_C,it_W,gpu_leakage_W,cooling_W,chiller_W,drycooler_fan_W,pumps_W,"
+          "partial_pue,gpu_throughput,throttled_gpus\n";
+    auto fa = openCsv(out + "/annual.csv");
+    fa << "system,climate,chiller,design_supply_C,hours,it_kWh,gpu_leakage_kWh,cooling_kWh,chiller_kWh,chiller_hours,"
+          "drycooler_fan_kWh,annual_ppue,throttled_hours,lost_throughput_pct,max_peak_C,max_supply_C,water_L\n";
+    auto fd = openCsv(out + "/design.csv");
+    fd << "system,target_C,design_supply_C,peak_at_35C_supply\n";
+
+    std::map<std::string, double> design;
+    std::printf("Outdoor climate vs. GPU cooling: same rack (8 servers, 12 L/min), CDU, dry cooler and trim chiller.\n");
+    std::printf("Load u = %.2f, GPU leakage %s, throttling %s at %.0f C; each system's setpoint keeps its hottest GPU at %.0f C.\n",
+                a.num("load", 1.0), a.get("leakage", "on").c_str(), a.get("throttle", "on").c_str(), a.num("limit", 85.0),
+                target);
+    for (const auto& sys : systems) {
+        SimConfig c = climateSystemConfig(sys, a);
+        g_coolant = c.coolant;
+        double peak35;
+        {   // reference point without throttling: hottest GPU with 35 C coolant
+            SimConfig c0 = c;
+            c0.server.gpu.throttle.enabled = false;
+            auto d0 = makeDataCenter(c0, c0.viscosityScale);
+            d0->setFixedSupply(35.0);
+            d0->setPlantEnabled(false);
+            d0->solveSteady();
+            peak35 = d0->rack().hotspot().t;
+        }
+        auto dc = makeDataCenter(c, c.viscosityScale);
+        const double ds = dc->designSupplyT(target);
+        design[sys.key] = ds;
+        dc->plant().setSetpoint(ds);
+        fd << sys.key << ',' << target << ',' << ds << ',' << peak35 << '\n';
+        std::printf("\n== %s ==\n  hottest GPU with 35 C coolant: %.1f C  ->  design supply temperature %.2f C\n",
+                    sys.label.c_str(), peak35, ds);
+
+        for (const auto& ch : chillers) {
+            dc->plant().setChillerEnabled(ch == "on");
+            std::map<long, BinResult> res;
+            for (long t : allT) {
+                const BinResult b = solveBin(*dc, static_cast<double>(t));
+                res[t] = b;
+                fb << sys.key << ',' << ch << ',' << b.outdoor << ',' << b.supply << ',' << b.peak << ',' << b.itW << ','
+                   << b.leakW << ',' << b.coolW << ',' << b.chillerW << ',' << b.fanW << ',' << b.pumpW << ',' << b.ppue << ','
+                   << b.throughput << ',' << b.throttled << '\n';
+            }
+            std::printf("  chiller %-3s outdoor C:", ch.c_str());
+            for (long t : {0L, 10L, 20L, 25L, 30L, 35L, 40L})
+                if (res.count(t)) std::printf("  %3ld", t);
+            std::printf("\n    supply C          :");
+            for (long t : {0L, 10L, 20L, 25L, 30L, 35L, 40L})
+                if (res.count(t)) std::printf(" %4.1f", res[t].supply);
+            std::printf("\n    cooling W         :");
+            for (long t : {0L, 10L, 20L, 25L, 30L, 35L, 40L})
+                if (res.count(t)) std::printf(" %4.0f", res[t].coolW);
+            std::printf("\n    hottest GPU C     :");
+            for (long t : {0L, 10L, 20L, 25L, 30L, 35L, 40L})
+                if (res.count(t)) std::printf(" %4.1f", res[t].peak);
+            std::printf("\n    GPU throughput %%  :");
+            for (long t : {0L, 10L, 20L, 25L, 30L, 35L, 40L})
+                if (res.count(t)) std::printf(" %4.0f", 100 * res[t].throughput);
+            std::printf("\n");
+            for (const auto& name : climates) {
+                double hours = 0, itJ = 0, leakJ = 0, coolJ = 0, chJ = 0, fanJ = 0, chH = 0, thrH = 0, lost = 0;
+                double maxPeak = -1e9, maxSup = -1e9;
+                for (const auto& bin : climateBins[name]) {
+                    const BinResult& b = res[std::lround(bin.centerC)];
+                    const double h = bin.hours, s = 3600.0 * h;
+                    hours += h; itJ += b.itW * s; leakJ += b.leakW * s; coolJ += b.coolW * s; chJ += b.chillerW * s;
+                    fanJ += b.fanW * s;
+                    if (b.chillerW > 1.0) chH += h;
+                    if (b.throughput < 0.999) thrH += h;
+                    lost += (1.0 - b.throughput) * h;
+                    maxPeak = std::max(maxPeak, b.peak);
+                    maxSup = std::max(maxSup, b.supply);
+                }
+                const double ppue = (itJ + coolJ) / itJ;
+                std::printf("    %-9s year: IT %.0f kWh (leakage %.0f), cooling %.0f kWh (chiller %.0f kWh, %4.0f h), "
+                            "pPUE %.4f, throttled %4.0f h, lost throughput %.2f %%, max GPU %.1f C\n",
+                            name.c_str(), itJ / 3.6e6, leakJ / 3.6e6, coolJ / 3.6e6, chJ / 3.6e6, chH, ppue, thrH,
+                            100 * lost / hours, maxPeak);
+                fa << sys.key << ',' << name << ',' << ch << ',' << ds << ',' << hours << ',' << itJ / 3.6e6 << ','
+                   << leakJ / 3.6e6 << ',' << coolJ / 3.6e6 << ',' << chJ / 3.6e6 << ',' << chH << ',' << fanJ / 3.6e6 << ','
+                   << ppue << ',' << thrH << ',' << 100 * lost / hours << ',' << maxPeak << ',' << maxSup << ",0\n";
+            }
+        }
+    }
+
+    // Hottest day of one climate, run over time (thermal mass, fan and chiller control, throttling).
+    const std::string dayName = a.get("day", "hot");
+    if (dayName != "none") {
+        const ClimatePreset cp = climatePreset(dayName);
+        const double dt = a.num("dt", 30.0);
+        const int steps = static_cast<int>(86400.0 / dt), stride = std::max(1, static_cast<int>(300.0 / dt));
+        std::printf("\nHottest day of the %s climate (%.1f to %.1f C), dt %.0f s:\n", dayName.c_str(),
+                    cp.hottestDay().meanC - cp.dailyAmpK, cp.hottestDay().meanC + cp.dailyAmpK, dt);
+        for (const auto& sys : systems)
+            for (const auto& ch : chillers) {
+                SimConfig c = climateSystemConfig(sys, a);
+                c.plant.weather = cp.hottestDay();
+                c.plant.supplySetpointC = design[sys.key];
+                c.plant.chiller.enabled = ch == "on";
+                g_coolant = c.coolant;
+                auto dc = makeDataCenter(c, c.viscosityScale);
+                dc->solveSteady(); // midnight steady state
+                Rack& r = dc->rack();
+                auto f = openCsv(out + "/day_" + sys.key + "_chiller_" + ch + ".csv");
+                f << "t_h,outdoor_C,supply_C,peak_C,it_W,gpu_leakage_W,cooling_W,chiller_W,drycooler_fan_W,partial_pue,"
+                     "gpu_throughput,throttled_gpus\n";
+                double maxPeak = -1e9, minThr = 1.0, lost = 0.0;
+                for (int n = 1; n <= steps; ++n) {
+                    dc->step(dt);
+                    maxPeak = std::max(maxPeak, r.hotspot().t);
+                    minThr = std::min(minThr, r.gpuThroughput());
+                    lost += (1.0 - r.gpuThroughput()) * dt;
+                    if (n % stride == 0) {
+                        const PlantState& p = dc->plant().state();
+                        f << r.time() / 3600.0 << ',' << p.outdoorT << ',' << p.equipSupplyT << ',' << r.hotspot().t << ','
+                          << r.itPower() + r.fanPower() << ',' << r.gpuLeakage() << ',' << dc->coolingPower() << ','
+                          << p.chillerPower << ',' << p.fanPower << ',' << dc->partialPue() << ',' << r.gpuThroughput()
+                          << ',' << r.throttledGpus() << '\n';
+                    }
+                }
+                std::printf("  %-12s chiller %-3s: IT %.1f kWh, cooling %.2f kWh (chiller %.2f kWh), max GPU %.1f C, "
+                            "min throughput %.0f %%, lost GPU-time %.2f %%\n",
+                            sys.key.c_str(), ch.c_str(), r.itEnergy() / 3.6e6, dc->coolingEnergy() / 3.6e6,
+                            dc->chillerEnergy() / 3.6e6, maxPeak, 100 * minThr, 100 * lost / 86400.0);
+            }
+    }
+    std::printf("wrote %s/{design,bins,annual}.csv and day_*.csv\n", out.c_str());
+    return 0;
+}
+
 int cmdCoolantCompare(const Args& a) {
     SimConfig c = configFrom(a);
     std::vector<std::string> list;
@@ -1191,6 +1396,8 @@ int usage() {
         "                        [--left-u X --left-v X --left-T X --left-q X --left-outflow --left-insulated ...]\n"
         "  mfsim cfd-job         [--config F] [--trace results/ml/activity_trace.csv] [--coolants water,PG25]\n"
         "                        [--velocity 1.667] [--n 12] [--dt 0.05]   CNN job driving the Navier-Stokes slice\n"
+        "  mfsim climate-compare [--climates cool,temperate,hot] [--chiller both|on|off] [--load 1] [--target 80]\n"
+        "                        [--day hot|none] [--leakage on|off] [--throttle on|off]   microfluidic vs cold-plate GPUs\n"
         "  mfsim cfd-viscosity   [--coolants water,PG25] [--scales 1,2,4] [--n 10]   pumping power, viscous share, heat (NS)\n"
         "  mfsim cosim           [--config F] [--trace results/ml/activity_trace.csv] [--coolants water,PG25]\n"
         "                        [--lead 60] [--tail 300] [--time-scale 1] [--job-servers 8] [--plant on|off]\n\n"
@@ -1218,6 +1425,7 @@ int main(int argc, char** argv) {
         if (a.cmd == "cfd") return cmdCfd(a);
         if (a.cmd == "cfd-job") return cmdCfdJob(a);
         if (a.cmd == "cfd-viscosity") return cmdCfdViscosity(a);
+        if (a.cmd == "climate-compare") return cmdClimateCompare(a);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "error: %s\n", e.what());
         return 2;

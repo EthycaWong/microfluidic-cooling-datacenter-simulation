@@ -26,6 +26,9 @@ public:
 
     void step(double dt);
     void solveSteady();
+    /// Highest rack supply temperature at which the hottest chip stays at targetC in steady state at
+    /// the current workload (plant bypassed during the search; restored afterwards).
+    double designSupplyT(double targetC, double lo = 5.0, double hi = 70.0);
 
     // ---- energy (W, and J since start) ----
     double serverFanPower() const { return rack_.fanPower(); }

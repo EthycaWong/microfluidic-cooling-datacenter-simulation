@@ -374,7 +374,8 @@ void drawServer3D(const Rack& r, ViewerState& s) {
         // module board / package
         DrawCube({sl.c.x, 0.014f, sl.c.z}, sl.disp + 0.05f, 0.006f, sl.disp + 0.05f, b < 2 ? Color{30, 34, 40, 255} : Color{50, 54, 60, 255});
         const float dieY = 0.022f;
-        if (b == 2) { // cold plate on CPU
+        const bool plate = c.params().mode == mf::CoolingMode::ColdPlate;
+        if (plate) { // conventional cold plate on the CPU (and on the GPUs in cold-plate mode)
             DrawCube({sl.c.x, dieY + 0.012f, sl.c.z}, sl.disp + 0.012f, 0.022f, sl.disp + 0.012f, kCopper);
             drawTileMap(c, {sl.c.x, dieY + 0.024f, sl.c.z}, sl.disp, sl.disp, 0.003f, 1);
         } else {
@@ -396,7 +397,7 @@ void drawServer3D(const Rack& r, ViewerState& s) {
         std::string t = std::string(branchName(b)) + fmt("  %.0f W", c.power()) +
                         fmt("  %.3f L/min", mf::m3sToLpm(sv.branchFlow(b) / rho)) + fmt("  peak %.1f \xC2\xB0""C", c.peakT());
         label(s, {sl.c.x, 0.11f, sl.c.z}, t, sel ? WHITE : kInk, sel);
-        label(s, {sl.c.x, 0.085f, sl.c.z}, b < 2 ? "silicon microchannels" : "conventional cold plate", kDim);
+        label(s, {sl.c.x, 0.085f, sl.c.z}, plate ? "conventional cold plate" : "silicon microchannels", kDim);
     }
 }
 

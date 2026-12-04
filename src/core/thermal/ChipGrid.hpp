@@ -3,6 +3,7 @@
 #include "hydraulics/RectChannel.hpp"
 #include "thermal/PowerMap.hpp"
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -40,6 +41,25 @@ struct PowerSpec {
     double at(double u) const { return idleW + u * (fullW - idleW); }
 };
 
+/// Temperature-dependent leakage (static) power, an ASSUMED exponential typical of CMOS:
+///   P = P(u) - refW + refW exp(beta (T_mean - refC))
+/// so the nominal P(u) is drawn at the reference temperature; hotter silicon draws more.
+struct LeakageParams {
+    bool enabled = false;
+    double refW = 30.0;    ///< leakage at refC, W (10 % of a 300 W GPU)
+    double refC = 60.0;    ///< reference mean silicon temperature
+    double beta = 0.017;   ///< 1/K (leakage doubles every ~40 K)
+};
+
+/// Thermal throttling (DVFS): the GPU lowers its activity cap so the hottest cell stays at the limit.
+struct ThrottleParams {
+    bool enabled = false;
+    double limitC = 85.0;
+    double hysteresisK = 2.0;  ///< recover only once the peak is this far below the limit
+    double tauS = 0.2;         ///< controller time constant (transient)
+    double minCap = 0.05;
+};
+
 struct ChipParams {
     std::string name = "GPU";
     CoolingMode mode = CoolingMode::Microchannel;
@@ -47,6 +67,8 @@ struct ChipParams {
     ChannelGeometry channels;
     ColdPlateParams coldPlate;
     PowerSpec power;
+    LeakageParams leakage;
+    ThrottleParams throttle;
     int nx = 10, ny = 10;
     double kSi300 = 148.0;         ///< silicon conductivity at 300 K, W/(m K)
     double kSiExponent = 1.3;      ///< k(T) = k300 (300/T)^n
@@ -76,8 +98,8 @@ public:
     void setFluid(std::shared_ptr<const Fluid> f) { fluid_ = std::move(f); }
     void setMassFlow(double mdot) { mdot_ = mdot; }   ///< kg/s through the whole chip
     void setInletT(double tC) { tin_ = tC; }
-    void setActivity(double u) { power_ = p_.power.at(u); activity_ = u; }
-    void setPower(double w) { power_ = w; }
+    void setActivity(double u) { activity_ = u; fixedPower_ = -1.0; updatePower(); }
+    void setPower(double w) { fixedPower_ = w; updatePower(); }
 
     void step(double dt);
     /// Iterate to steady state for the current flow, inlet temperature and power.
@@ -98,8 +120,14 @@ public:
     double meanFluidT() const;
     double inletT() const { return tin_; }
     double massFlow() const { return mdot_; }
-    double power() const { return power_; }
-    double activity() const { return activity_; }
+    double power() const { return power_; }          ///< total, including leakage
+    double activity() const { return activity_; }    ///< requested by the workload
+    double effectiveActivity() const { return std::min(activity_, cap_); } ///< after throttling
+    double throttleCap() const { return cap_; }
+    bool throttled() const { return cap_ < 0.999 && activity_ > cap_; }
+    double leakagePower() const { return leakW_; }
+    void setThrottle(const ThrottleParams& t) { p_.throttle = t; if (!t.enabled) cap_ = 1.0; updatePower(); }
+    void setLeakage(const LeakageParams& l) { p_.leakage = l; updatePower(); }
     double storedEnergy() const;  ///< J relative to 0 C
     const ChipLedger& ledger() const { return ledger_; }
     double heatTransferCoeff(int i) const { return hRow_.empty() ? 0.0 : hRow_[i]; } ///< W/m^2K
@@ -116,6 +144,9 @@ private:
     void build(double dt);
     int gaussSeidel(double omega, double tol, int maxSweeps);
     void updatePeak();
+    void updatePower();           ///< power_ from activity, throttle cap and (lagged) leakage
+    void throttleTransient(double dt);
+    void solveSteadyOnce(double tolK);
 
     struct Row { double diag = 0, rhs = 0; int n = 0; int col[6]; double val[6]; };
     void addG(int a, int b, double g);
@@ -127,6 +158,7 @@ private:
     std::vector<double> T_, Told_, C_, weights_, hRow_;
     std::vector<Row> rows_;
     double mdot_ = 0.0, tin_ = 35.0, power_ = 0.0, activity_ = 0.0, cpChip_ = 4180.0;
+    double cap_ = 1.0, leakW_ = 0.0, fixedPower_ = -1.0;
     double peak_ = 35.0, gTotal_ = 0.0;
     int peakI_ = 0, peakJ_ = 0, lastSweeps_ = 0;
     ChipLedger ledger_;

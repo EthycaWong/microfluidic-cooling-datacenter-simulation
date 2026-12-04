@@ -156,6 +156,9 @@ def run_experiments() -> None:
         mfsim("cfd-job", "--config", "configs/plant_baseline.json", "--trace", "results/ml/activity_trace.csv",
               "--coolants", "water,PG25", "--snapshot-at", "65", "--out", str(RES / "cfd_job"))
 
+    print("outdoor climate: microfluidic vs cold-plate GPUs (about 7 min) ...")
+    mfsim("climate-compare", "--out", str(RES / "climate_compare"))
+
     print("24-hour day (about a minute) ...")
     rng = np.random.default_rng(7)
     with open(RES / "day_workload.csv", "w") as f:
@@ -810,6 +813,91 @@ def fig_cfd_pumping(facts: dict) -> str | None:
     return save(fig, "fig15_cfd_pumping.png")
 
 
+def fig_climate_compare(facts: dict) -> str | None:
+    d = RES / "climate_compare"
+    if not (d / "annual.csv").exists():
+        return None
+    bins, annual = table(d / "bins.csv"), table(d / "annual.csv")
+    design = {r["system"]: r for r in table(d / "design.csv")}
+    sysc = {"microfluidic": ("#2563eb", "microfluidic GPUs"), "cold-plate": ("#ea580c", "GPU cold plates")}
+    fig, axs = plt.subplots(2, 3, figsize=(19, 10.5))
+    ax = axs[0, 0]
+    for k, (c, lab) in sysc.items():
+        for ch, ls in (("on", "-"), ("off", "--")):
+            ax.plot(col(bins, "outdoor_C", system=k, chiller=ch), col(bins, "supply_C", system=k, chiller=ch), ls,
+                    color=c, lw=1.6, label=f"{lab}, chiller {ch}")
+        ax.axhline(design[k]["design_supply_C"], color=c, lw=0.6, ls=":")
+    ax.set_xlabel("outdoor air (°C)")
+    ax.set_ylabel("coolant supply to the rack (°C)")
+    ax.set_title("Supply temperature vs outdoor air\n(dotted: each system's design supply for an 80 °C GPU)")
+    ax.legend(fontsize=7)
+    ax = axs[0, 1]
+    for k, (c, lab) in sysc.items():
+        ax.plot(col(bins, "outdoor_C", system=k, chiller="on"), col(bins, "cooling_W", system=k, chiller="on"), color=c,
+                lw=1.8, label=f"{lab}: total cooling")
+        ax.plot(col(bins, "outdoor_C", system=k, chiller="on"), col(bins, "chiller_W", system=k, chiller="on"), color=c,
+                lw=1, ls="--", label=f"{lab}: chiller")
+    ax.set_xlabel("outdoor air (°C)")
+    ax.set_ylabel("cooling electricity (W)")
+    ax.set_title("Chiller allowed: the climate costs electricity")
+    ax.legend(fontsize=7)
+    ax = axs[0, 2]
+    for k, (c, lab) in sysc.items():
+        ax.plot(col(bins, "outdoor_C", system=k, chiller="off"), 100 * col(bins, "gpu_throughput", system=k, chiller="off"),
+                color=c, lw=1.8, label=lab)
+    ax.set_xlabel("outdoor air (°C)")
+    ax.set_ylabel("GPU throughput (% of requested)")
+    ax.set_ylim(50, 102)
+    ax.set_title("Dry cooler only (no chiller): the climate costs throughput\n(GPUs throttle to hold 85 °C)")
+    ax.legend(fontsize=8)
+    clim = list(dict.fromkeys(r["climate"] for r in annual))
+    x = np.arange(len(clim))
+    ax = axs[1, 0]
+    for i, (k, (c, lab)) in enumerate(sysc.items()):
+        v = [next(r for r in annual if r["system"] == k and r["climate"] == cl and r["chiller"] == "on") for cl in clim]
+        ax.bar(x + (i - 0.5) * 0.38, [r["cooling_kWh"] for r in v], 0.38, color=c, label=lab)
+        for j, r in enumerate(v):
+            ax.text(j + (i - 0.5) * 0.38, r["cooling_kWh"] + 80, f"pPUE\n{r['annual_ppue']:.3f}", ha="center", fontsize=7)
+    ax.set_xticks(x, clim)
+    ax.set_ylabel("cooling electricity per year (kWh)")
+    ax.set_title("Annual cooling energy, chiller allowed (bin method)")
+    ax.legend(fontsize=8)
+    ax = axs[1, 1]
+    for i, (k, (c, lab)) in enumerate(sysc.items()):
+        v = [next(r for r in annual if r["system"] == k and r["climate"] == cl and r["chiller"] == "off") for cl in clim]
+        ax.bar(x + (i - 0.5) * 0.38, [r["throttled_hours"] for r in v], 0.38, color=c, label=lab)
+        for j, r in enumerate(v):
+            ax.text(j + (i - 0.5) * 0.38, r["throttled_hours"] + 80, f"{r['lost_throughput_pct']:.1f} %\nlost", ha="center",
+                    fontsize=7)
+    ax.set_xticks(x, clim)
+    ax.set_ylabel("hours per year with throttled GPUs")
+    ax.set_title("Throttling without a chiller (labels: GPU work lost over the year)")
+    ax.legend(fontsize=8)
+    ax = axs[1, 2]
+    dayf = {k: d / f"day_{k}_chiller_off.csv" for k in sysc}
+    if all(p.exists() for p in dayf.values()):
+        a2 = ax.twinx()
+        for k, (c, lab) in sysc.items():
+            t = table(dayf[k])
+            ax.plot(col(t, "t_h"), 100 * col(t, "gpu_throughput"), color=c, lw=1.8, label=f"{lab}: throughput")
+        t = table(dayf["microfluidic"])
+        a2.plot(col(t, "t_h"), col(t, "outdoor_C"), color="#6b7280", lw=1, ls=":", label="outdoor air")
+        a2.set_ylabel("outdoor air (°C)", color="#6b7280")
+        a2.grid(False)
+        ax.set_xlabel("hour of day")
+        ax.set_ylabel("GPU throughput (%)")
+        ax.set_ylim(50, 102)
+        ax.set_xlim(0, 24)
+        ax.set_title("Hottest day of the hot climate, dry cooler only")
+        h1, l1 = ax.get_legend_handles_labels()
+        h2, l2 = a2.get_legend_handles_labels()
+        ax.legend(h1 + h2, l1 + l2, fontsize=7, loc="lower left")
+        facts["climday"] = {k: table(p) for k, p in dayf.items()}
+    fig.tight_layout()
+    facts["clim"] = {"annual": annual, "design": design, "bins": bins, "climates": clim}
+    return save(fig, "fig16_climate_compare.png")
+
+
 def fig_ml(facts: dict) -> str | None:
     src = ROOT / "results" / "ml" / "report.png"
     if not src.exists():
@@ -1007,9 +1095,9 @@ def write_report(figs: dict, f: dict) -> None:
                  f"accuracy, then reads {m['scan']['digits_found']} digits on {m['scan']['pages']} scanned pages "
                  f"({100 * m['scan']['digit_accuracy_on_fully_segmented_pages']:.1f} % correct). Its measured device "
                  "activity drives the rack; see [ml_workload.md](../ml_workload.md).")
-        if "ml_fixed" in f:
-            fx = {r["coolant"]: r for r in f["ml_fixed"]}
-            vv = {r["coolant"]: r for r in f["ml_var"]}
+        fx = {r["coolant"]: r for r in f.get("ml_fixed", [])}
+        vv = {r["coolant"]: r for r in f.get("ml_var", [])}
+        if all(k in d for d in (fx, vv) for k in ("water", "PG25")):  # needs a water + PG25 co-simulation
             L.append(f"- **Fixed 12 L/min:** the hottest chip reaches {fx['water']['peak_C']:.1f} °C with water and "
                      f"**{fx['PG25']['peak_C']:.1f} °C with PG25**.")
             L.append(f"- **Variable flow with load feedforward:** {vv['water']['peak_C']:.1f} °C and "
@@ -1135,6 +1223,64 @@ def write_report(figs: dict, f: dict) -> None:
                          "comes from its lower conductivity and heat capacity, not its viscosity.** Every glycol case "
                          "stays above 96 % viscous.\n")
 
+    if "clim" in figs:
+        cl = f["clim"]
+        A, D = cl["annual"], cl["design"]
+        def an(sys_, clim, ch):
+            return next(r for r in A if r["system"] == sys_ and r["climate"] == clim and r["chiller"] == ch)
+        L.append("## 16. Outdoor climate: microfluidic GPUs vs conventional GPU cold plates\n")
+        L.append(f"![Climate comparison]({figs['clim']})\n")
+        L.append("Two otherwise identical racks share the same CDU, outdoor dry cooler and trim chiller, at 12 L/min and full "
+                 "load. One cools its GPUs with silicon microchannels, the other with conventional copper cold plates "
+                 "through a TIM. Three realistic effects tie the GPUs to the weather:")
+        L.append("- **The heat-rejection chain.** The coolant cannot be colder than outdoor air plus the dry-cooler and CDU "
+                 "approaches unless the trim chiller runs, and the chiller's COP falls as the air warms.")
+        L.append("- **GPU leakage power** rises exponentially with silicon temperature (ASSUMED 30 W at 60 °C, doubling "
+                 "about every 40 K), so warm coolant also raises IT power.")
+        L.append("- **Thermal throttling.** Above 85 °C a GPU lowers its clocks until its hottest cell is back at the limit; "
+                 "the work it could not do is counted as lost throughput.\n")
+        dm, dc_ = D["microfluidic"], D["cold-plate"]
+        L.append(f"Each system's supply setpoint is the warmest coolant that keeps its hottest GPU at 80 °C: "
+                 f"**{dm['design_supply_C']:.1f} °C for microfluidic GPUs and {dc_['design_supply_C']:.1f} °C for cold "
+                 f"plates.** With 35 °C coolant the hottest GPU would reach {dm['peak_at_35C_supply']:.1f} °C and "
+                 f"{dc_['peak_at_35C_supply']:.1f} °C respectively. That gap of about "
+                 f"{dm['design_supply_C'] - dc_['design_supply_C']:.0f} K in allowable coolant temperature is what the "
+                 "climate acts on. Annual results (synthetic climate years, 1 K bins):\n")
+        L.append("| Climate | System | Cooling kWh/yr (chiller allowed) | Chiller hours | pPUE | Throttled h/yr (no chiller) | GPU work lost (no chiller) |")
+        L.append("|---|---|---|---|---|---|---|")
+        for c in cl["climates"]:
+            for k, lab in (("microfluidic", "microfluidic"), ("cold-plate", "cold plate")):
+                on, off = an(k, c, "on"), an(k, c, "off")
+                L.append(f"| {c} | {lab} | {on['cooling_kWh']:.0f} | {on['chiller_hours']:.0f} | {on['annual_ppue']:.4f} | "
+                         f"{off['throttled_hours']:.0f} | {off['lost_throughput_pct']:.2f} % |")
+        hm, hc = an("microfluidic", "hot", "on"), an("cold-plate", "hot", "on")
+        tm, tc = an("microfluidic", "temperate", "on"), an("cold-plate", "temperate", "on")
+        om, oc = an("microfluidic", "hot", "off"), an("cold-plate", "hot", "off")
+        L.append("")
+        L.append(f"- **Cold plates need the chiller far more often.** In the temperate climate the cold-plate rack runs its "
+                 f"chiller {tc['chiller_hours']:.0f} h a year against {tm['chiller_hours']:.0f} h, and uses "
+                 f"{tc['cooling_kWh'] / tm['cooling_kWh']:.1f}× the cooling electricity. In the hot climate it is "
+                 f"{hc['cooling_kWh']:.0f} vs {hm['cooling_kWh']:.0f} kWh (pPUE {hc['annual_ppue']:.3f} vs "
+                 f"{hm['annual_ppue']:.3f}).")
+        L.append(f"- **Without a chiller the penalty becomes lost work.** In the hot climate cold-plate GPUs are throttled "
+                 f"{oc['throttled_hours']:.0f} h a year and lose {oc['lost_throughput_pct']:.1f} % of their work, against "
+                 f"{om['throttled_hours']:.0f} h and {om['lost_throughput_pct']:.1f} % for microfluidic GPUs.")
+        L.append(f"- **Leakage follows the silicon temperature:** {hc['gpu_leakage_kWh']:.0f} kWh a year of GPU leakage "
+                 f"for cold plates vs {hm['gpu_leakage_kWh']:.0f} kWh for microfluidic GPUs in the hot climate, because "
+                 "at the same peak the cold-plate die is hotter on average.")
+        if "climday" in f:
+            dd = f["climday"]
+            mins = {k: 100 * min(r["gpu_throughput"] for r in v) for k, v in dd.items()}
+            L.append(f"- **On the hottest day** (24 to 40 °C, dry cooler only) the microfluidic GPUs fall to "
+                     f"{mins['microfluidic']:.0f} % throughput in the late afternoon and cold-plate GPUs to "
+                     f"{mins['cold-plate']:.0f} %. Throughput bottoms out in the hottest hours and only recovers after about 20:00, held back by the 2 K throttle hysteresis and the loop's thermal mass. The cold-plate GPUs are throttled even overnight, because the night air (24 °C) is already warmer than their design coolant.")
+        L.append("- **Neither system evaporates water:** both reject heat through the dry cooler (and an air-cooled "
+                 "chiller condenser).\n")
+        L.append("The cold-plate figures depend on the ASSUMED cold-plate stack (TIM 0.12 cm²K/W including a lid, 3 mm "
+                 "copper, 22 W/K fin conductance), which was chosen to match the area-specific junction-to-coolant "
+                 "resistance of liquid-cooled data-center GPUs. A better cold plate narrows the gap, a worse one widens it. "
+                 "See [climate.md](../climate.md).\n")
+
     L.append("## Limitations\n")
     L.append("- **Assumed values:** the hotspot pattern, idle powers, and the cold-plate, quick-disconnect, CDU, "
              "dry-cooler and pump curves are assumptions; see [parameters.md](../parameters.md).")
@@ -1163,6 +1309,9 @@ def main() -> None:
     cj = fig_cfd_job(facts)
     if cj:
         figs["cfdjob"] = cj
+    cc = fig_climate_compare(facts)
+    if cc:
+        figs["clim"] = cc
     pm = fig_cfd_pumping(facts)
     if pm:
         figs["pump"] = pm

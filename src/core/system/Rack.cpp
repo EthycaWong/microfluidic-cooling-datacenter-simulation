@@ -294,6 +294,36 @@ double Rack::itPower() const {
     return s;
 }
 
+void Rack::setGpuRealism(bool leakage, bool throttle) {
+    for (auto& s : servers_)
+        for (int b = 0; b < 2; ++b) {
+            mf::ChipGrid& c = s.chip(b);
+            LeakageParams l = c.params().leakage;
+            l.enabled = leakage;
+            c.setLeakage(l);
+            ThrottleParams t = c.params().throttle;
+            t.enabled = throttle;
+            c.setThrottle(t);
+        }
+}
+
+double Rack::gpuThroughput() const {
+    double req = 0.0, got = 0.0;
+    for (const auto& s : servers_)
+        for (int b = 0; b < 2; ++b) { req += s.chip(b).activity(); got += s.chip(b).effectiveActivity(); }
+    return req > 1e-12 ? got / req : 1.0;
+}
+double Rack::gpuLeakage() const {
+    double s = 0.0;
+    for (const auto& sv : servers_) s += sv.gpuLeakage();
+    return s;
+}
+int Rack::throttledGpus() const {
+    int n = 0;
+    for (const auto& sv : servers_) n += sv.throttledGpus();
+    return n;
+}
+
 Hotspot Rack::hotspot() const {
     Hotspot h;
     h.t = -1e9;

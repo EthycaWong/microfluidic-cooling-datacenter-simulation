@@ -35,8 +35,8 @@ struct LiquidLedger {
 };
 
 /// One 4U server: supply connection -> three parallel branches -> return connection.
-///   branch 0: GPU 1 silicon microchannels
-///   branch 1: GPU 2 silicon microchannels
+///   branch 0: GPU 1 silicon microchannels (or a conventional GPU cold plate)
+///   branch 1: GPU 2 silicon microchannels (or a conventional GPU cold plate)
 ///   branch 2: CPU conventional cold plate
 /// Each branch is hose + component + balancing valve in series. Branch flows come from the
 /// hydraulic network (equal pressure drop across parallel branches), never assumed equal.
@@ -74,6 +74,9 @@ public:
     double peakT() const;
     int hottestBranch() const;
     double liquidPower() const;
+    double gpuThroughput() const;   ///< delivered / requested GPU activity (1 = no throttling)
+    double gpuLeakage() const;      ///< W, both GPUs
+    int throttledGpus() const;
     double totalPower() const { return liquidPower() + air_.power(); }
     LiquidLedger ledger() const;
     double valveDpRef(int b) const { return valveDp_[b]; }

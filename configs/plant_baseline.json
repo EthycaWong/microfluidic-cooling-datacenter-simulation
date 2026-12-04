@@ -15,7 +15,11 @@
                   // ASSUMED hotspot: central core block (50% x 50% of the area) dissipates 50% of the power
                   "map": { "pattern": "hotspot", "center_x": 0.5, "center_y": 0.5,
                            "size_x": 0.5, "size_y": 0.5, "core_share": 0.5 } },
-    "silicon":  { "k300_W_per_mK": 148, "k_exponent": 1.3 }
+    "silicon":  { "k300_W_per_mK": 148, "k_exponent": 1.3 },
+    // GPU realism used by climate-compare (off here so the other experiments are unchanged; ASSUMED values):
+    // leakage P = P(u) - ref + ref exp(beta (T_mean - ref_C)); throttling holds the hottest cell at limit_C
+    "leakage":  { "enabled": false, "ref_W": 30, "ref_C": 60, "beta_per_K": 0.017 },
+    "throttle": { "enabled": false, "limit_C": 85, "hysteresis_K": 2, "tau_s": 0.2, "min_cap": 0.05 }
   },
 
   "cpu": {

@@ -15,9 +15,10 @@ A physics-based C++ simulation, with a live 3D viewer, of a liquid-cooled 42U se
 | ![Heated cavity](docs/screenshots/cfd_heated-cavity.png) | ![Rayleigh-Benard](docs/screenshots/cfd_rayleigh-benard.png) | ![CNN job on Navier-Stokes](docs/screenshots/cfd_cnn_job.png) |
 
 **Documents:**
-- **[Results report](docs/report/REPORT.md):** 15 figures with written analysis, from chip to climate, the ML job, the Navier–Stokes checks, the ML job on the Navier–Stokes solver and its pumping power, regenerated from the simulation.
+- **[Results report](docs/report/REPORT.md):** 16 figures with written analysis, from chip to climate, the ML job, the Navier–Stokes checks, the ML job on the Navier–Stokes solver and its pumping power, and microfluidic vs cold-plate GPUs across climates, regenerated from the simulation.
 - **[Parameters and assumptions](docs/parameters.md):** every input, its source, and the hand calculations.
 - **[CNN workload](docs/ml_workload.md):** the PyTorch job and its co-simulation.
+- **[Outdoor climate: microfluidic vs cold-plate GPUs](docs/climate.md):** the same rack and dry cooler with either GPU cooler, through cool, temperate and hot climate years, with GPU leakage and throttling.
 - **[Navier–Stokes and energy equations](docs/cfd.md):** what is solved where, the 2-D solver, boundary conditions and benchmarks.
 - **Schematics:** [chip](docs/schematics/chip.svg), [server](docs/schematics/server.svg), [rack](docs/schematics/rack.svg), [cooling plant](docs/schematics/plant.svg).
 
@@ -51,6 +52,7 @@ All numbers come from the simulation; the [results report](docs/report/REPORT.md
 | A full day (16–32 °C, afternoon peak load)? | 113 kWh IT, 4.2 kWh cooling, partial PUE 1.037, 0 L of water (a tower would evaporate about 124 L). |
 | Pumping power in the Navier–Stokes channel? Viscosity dominated? | **Yes, viscosity dominated.** In the 2-D Navier–Stokes microchannel, pumping power is Δp·Q = 1.23 mW per channel (**0.061 W per GPU**), confirmed by the integrated viscous dissipation (energy balance closes to 0.4 %). Of the 7.35 kPa drop, **93 % is wall friction** and 7 % inertial (reshaping the inlet profile). At 4× viscosity and the same flow, Δp and pumping power rise 3.6×, while heat transfer changes by only −3 %. With PG25 at the same flow, pumping doubles (purely a viscosity effect) and heat transfer falls 18 %, of which only 2 % is due to viscosity; the rest is glycol's lower conductivity and heat capacity. |
 | The ML job on the Navier–Stokes solver? | The CNN's activity drives the hot rib walls of a Navier–Stokes microchannel. The rib wall peaks at **83.1 °C** with water against 81.7 °C in the chip model, and **92.8 °C** with PG25 against 88.9 °C. Two independent models agree, and energy is conserved exactly over the job. |
+| How does outdoor climate affect microfluidic vs conventional cold-plate GPUs? | Same rack, CDU and dry cooler. **Microfluidic GPUs tolerate 33.4 °C coolant, cold plates only 22.8 °C** (hottest GPU 80 °C). So cold plates need the chiller from about 17 °C outdoors, against 28 °C: cooling energy is 2.6–4.0× higher in every climate (hot climate: 7 986 vs 3 048 kWh/yr, pPUE 1.113 vs 1.043). With a dry cooler only, cold-plate GPUs throttle from 21 °C outdoors and lose 9.8 % of a hot year's work, against 1.7 %. |
 | A real ML job? | The PyTorch CNN reaches 99.35 % on MNIST. With constant flow, cooling barely follows the job. **Variable flow with load feedforward** cuts cooling energy 36 % and keeps PG25 below 85 °C; feedback-only control overshot to 116 °C. |
 
 ---
@@ -207,7 +209,7 @@ See [docs/cfd.md](docs/cfd.md).
 
 ## 3. Verification
 
-`ctest` runs 50 test cases (739 assertions) in about a minute:
+`ctest` runs 55 test cases (779 assertions) in about a minute:
 
 | Area | What is checked |
 |---|---|
@@ -219,6 +221,7 @@ See [docs/cfd.md](docs/cfd.md).
 | Plant | ε-NTU limits; setpoint held on mild days; chiller and economizer on hot days; minimum fans on cold days; transient recovery after a load step; viscosity lowering CDU UA; freeze flag. |
 | ML trace | Replay timing, offset and scale; idle before and after the job; live file growth. |
 | Navier–Stokes | Duct f·Re and Nu vs Shah & London; Ghia lid cavity; de Vahl Davis heated cavity with heat in = heat out; Rayleigh–Bénard onset; channel pressure gradient, parabolic profile and mass conservation; walls at rest give no flow; reversing the lid mirrors the flow; the implicit energy step balances heat in and out; a CNN-style job heats the walls with energy conserved and agreement with the chip model; pressure work equals viscous dissipation and the Poiseuille drop is all viscous (12μUL/h²); at fixed flow Δp and pumping power scale with μ while heat transfer barely changes. |
+| Climate | Synthetic years (8760 h, preset mean and extremes, bins); GPU cold-plate branch hydraulics and balance; cold plates hotter than microchannels at the same coolant; leakage rising with temperature with the chip energy balance closed; throttling holding 85 °C, steady and transient; cold plates needing colder coolant, more chiller power, and throttling sooner. |
 
 ---
 
@@ -249,7 +252,7 @@ ctest --test-dir build --output-on-failure
 | Scene (key) | What you see |
 |---|---|
 | Rack (1) | 42U rack, servers glowing by chip temperature, manifolds with flow labels, CDU, outdoor dry cooler and chiller |
-| Server (2) | Cut-away 4U server: GPU and CPU heat maps, hoses coloured by temperature, fans |
+| Server (2) | Cut-away 4U server: GPU and CPU heat maps, hoses coloured by temperature, fans. The panel's **GPU cooling** toggle swaps microfluidic GPUs for conventional cold plates (`--gpu-cooling cold-plate`); **Leakage + throttle** adds GPU leakage and thermal throttling (`--gpu-realism on`) |
 | Chip (3) | Exploded die: silicon heat map, 50 microchannels coloured by coolant temperature, hotspot marker |
 | Charts (4) | Live dashboard over 1 / 10 / 60 min: temperatures, IT power, stacked cooling electricity, hydraulics, per-server bars, chip heat map with along-flow profiles, energy and partial PUE |
 | CFD (5) | 2-D Navier–Stokes + energy solver running live: temperature, speed, pressure or vorticity field, velocity arrows, tracer particles. Pick a case, then set each wall's u, v, hot / cold / insulated and outflow while it runs. In the microchannel case, "Drive walls with the CNN job" replays the PyTorch job on the walls (`--cfd-job on`). Channel cases also show pressure drop, viscous / inertial split, pumping power per channel and per GPU, and viscous dissipation. |
@@ -276,6 +279,7 @@ Useful flags: `--scene cfd --cfd-case rayleigh-benard`, `--scene charts`, `--spe
 | `mfsim uneven-load` | Half the rack busy, direct vs reverse return |
 | `mfsim hydraulics` | Loop pressure budget, pump and system curves |
 | `mfsim cfd-job --coolants water,PG25` | The recorded CNN job driving the Navier–Stokes microchannel walls, compared with the chip model |
+| `mfsim climate-compare [--climates cool,temperate,hot] [--chiller both\|on\|off]` | Microfluidic vs cold-plate GPUs through synthetic climate years (bin method) and the hottest day, with GPU leakage and throttling |
 | `mfsim cfd-viscosity --coolants water,PG25 --scales 1,2,4` | Navier–Stokes microchannel at fixed flow: Δp, viscous / inertial split, pumping power, dissipation and heat at each viscosity |
 | `mfsim cfd --case heated-cavity --value 1e5` | 2-D Navier–Stokes + energy case. Wall overrides: `--left-u`, `--top-T`, `--bottom-insulated`, `--right-outflow`, … Also `--case duct` for the fully developed check |
 | `mfsim cosim --trace results/ml/activity_trace.csv` | Replay a recorded ML job on the rack and plant |
@@ -288,7 +292,7 @@ Common options: `--config F`, `--level`, `--coolant`, `--facility-coolant`, `--v
 .venv/bin/python analysis/make_report.py
 ```
 
-This reruns every experiment, including the Navier–Stokes cases and the CNN job on the solver (about 15 minutes), and rewrites [docs/report/REPORT.md](docs/report/REPORT.md) and its figures. `--no-sim` only redraws from saved data.
+This reruns every experiment, including the Navier–Stokes cases, the CNN job on the solver and the climate comparison (about 25 minutes), and rewrites [docs/report/REPORT.md](docs/report/REPORT.md) and its figures. `--no-sim` only redraws from saved data.
 
 ### Machine-learning job
 

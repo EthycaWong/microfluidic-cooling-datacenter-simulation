@@ -95,6 +95,11 @@ public:
     double fanPower() const;                ///< W, all servers
     double airHeat() const;                 ///< W rejected to room air
     double itPower() const;                 ///< W, liquid + air groups
+    /// GPU leakage and thermal throttling on every GPU (parameters from the server config).
+    void setGpuRealism(bool leakage, bool throttle);
+    double gpuThroughput() const;           ///< delivered / requested GPU activity over the rack
+    double gpuLeakage() const;              ///< W, all GPUs
+    int throttledGpus() const;
     double returnT() const { return returnT_; }
     double supplyT() const { return rp_.supplyT; }
     Hotspot hotspot() const;

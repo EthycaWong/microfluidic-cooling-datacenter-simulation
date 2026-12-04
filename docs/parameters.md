@@ -39,6 +39,21 @@ Reference numbers like [3] point to the reference list in the research proposal.
 | Fin-side conductance | hA = 25 W/K × (Q / 0.5 L/min)^0.5 | **ASSUMED** |
 | Pressure drop | 4 kPa at 0.5 L/min, 60 % laminar (∝ μ) | **ASSUMED** |
 
+## 2b. Climate comparison only: conventional GPU cold plate, leakage and throttling
+
+Used by `mfsim climate-compare` and the viewer's GPU cooling toggle ([climate.md](climate.md)); the other experiments keep microfluidic GPUs with leakage and throttling off.
+
+| Property | Value | Note |
+|---|---|---|
+| GPU cold plate: TIM | 1.2 × 10⁻⁵ m²K/W (0.12 cm²K/W) | **ASSUMED**: TIM1 + lid + TIM2 of a lidded package, lumped |
+| GPU cold plate: copper base | 3 mm, k = 390 W/m·K | |
+| GPU cold plate: fin-side conductance | hA = 22 W/K × (Q / 0.5 L/min)^0.5 | **ASSUMED** |
+| GPU cold plate: pressure drop | 8 kPa at 0.5 L/min, 60 % laminar | **ASSUMED** |
+| Calibration check | ≈ 0.4 cm²K/W junction-to-coolant, area-specific | typical of liquid-cooled data-center GPUs (≈ 0.05 K/W for a 700 W, ≈ 8 cm² die) |
+| GPU leakage | P = P(u) − 30 W + 30 W · exp(0.017 (T̄_si − 60 °C)) | **ASSUMED**: 10 % of full power at 60 °C, doubling every ~40 K |
+| Throttling | activity cap holds the hottest cell at 85 °C; recovers 2 K below | **ASSUMED** DVFS behaviour; controller time constant 0.2 s |
+| Design supply | warmest supply with the hottest GPU at 80 °C (5 K margin) | found by bisection for each system |
+
 ## 3. Air-cooled group (memory, storage, other electronics)
 
 | Property | Value | Note |

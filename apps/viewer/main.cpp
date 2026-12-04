@@ -88,10 +88,27 @@ int main(int argc, char** argv) {
 
     const bool plantOn = arg(argc, argv, "--plant", "on") != "off";
     const std::string coolArg = arg(argc, argv, "--coolant", cfg.coolant.c_str());
-    mf::DataCenter dc(cfg.rack, cfg.server, cfg.plant, mf::makeCoolant(coolArg), plantOn, mf::makeCoolant(cfg.facilityCoolant));
-    mf::Rack& rack = dc.rack();
-    rack.setViscosityScale(cfg.viscosityScale);
+    // GPU cooling technology: microfluidic GPUs (config as given) or conventional cold plates
+    // (GPU parameters from configs/plant_coldplate.json when present).
+    mf::ServerParams serverMicro = cfg.server, serverCold = cfg.server;
+    serverMicro.gpu.mode = mf::CoolingMode::Microchannel;
+    if (FileExists("configs/plant_coldplate.json")) serverCold.gpu = mf::loadConfig("configs/plant_coldplate.json").server.gpu;
+    serverCold.gpu.mode = mf::CoolingMode::ColdPlate;
+    if (cfg.server.gpu.mode == mf::CoolingMode::ColdPlate) serverCold = cfg.server;
     App app;
+    app.gpuCooling = (arg(argc, argv, "--gpu-cooling", cfg.server.gpu.mode == mf::CoolingMode::ColdPlate ? "cold-plate" : "microfluidic") ==
+                      "cold-plate") ? 1 : 0;
+    app.gpuRealism = arg(argc, argv, "--gpu-realism", "off") == "on";
+    auto makeDc = [&](int gpuCooling) {
+        auto d = std::make_unique<mf::DataCenter>(cfg.rack, gpuCooling ? serverCold : serverMicro, cfg.plant,
+                                                  mf::makeCoolant(coolArg), plantOn, mf::makeCoolant(cfg.facilityCoolant));
+        d->rack().setViscosityScale(cfg.viscosityScale);
+        d->rack().setGpuRealism(app.gpuRealism, app.gpuRealism);
+        return d;
+    };
+    std::unique_ptr<mf::DataCenter> dcHolder = makeDc(app.gpuCooling);
+    mf::Rack& rack = dcHolder->rack();
+    mf::DataCenter& dc = *dcHolder;
     app.dc = &dc;
     app.rack = &rack;
     app.s.plant = plantOn;
@@ -156,7 +173,37 @@ int main(int argc, char** argv) {
     const float panelW = 360.0f;
     double lastSample = -1.0, lastClick = -1.0;
     int frame = 0;
+    // Rebuild the data center with the other GPU cooling technology, carrying over the UI state.
+    auto rebuild = [&](int gpuCooling) {
+        static const char* kCool[] = {"water", "PG25", "PG40", "EG25"};
+        auto d = makeDc(gpuCooling);
+        mf::Rack& r = d->rack();
+        r.setCoolant(mf::makeCoolant(kCool[std::clamp(app.s.coolant, 0, 3)]));
+        r.setViscosityScale(app.s.viscosity);
+        r.setLayout(app.s.layout == 0 ? mf::ManifoldLayout::DirectReturn : mf::ManifoldLayout::ReverseReturn);
+        r.setPumpMode(static_cast<mf::PumpMode>(app.s.pumpMode));
+        r.setPumpSpeed(app.s.pumpSpeed);
+        r.setTargetFlowLpm(app.s.targetFlow);
+        r.setTargetPeak(app.s.targetPeak);
+        d->setPlantEnabled(app.s.plant);
+        d->setFixedSupply(app.s.supplyT);
+        d->plant().setSetpoint(app.s.setpoint);
+        d->plant().setOutdoorMean(app.s.outdoor);
+        d->plant().setChillerEnabled(app.s.chiller);
+        d->plant().setFacilityFluid(mf::makeCoolant(app.s.facilityCoolant == 0 ? "water" : "PG30"));
+        dcHolder = std::move(d);
+        app.dc = dcHolder.get();
+        app.rack = &dcHolder->rack();
+        app.gpuCooling = gpuCooling;
+        app.designSupply = -1.0;
+        applyProfile(app);
+        app.dc->solveSteady();
+    };
+
     while (!WindowShouldClose()) {
+        if (app.requestGpuCooling >= 0) { rebuild(app.requestGpuCooling); app.requestGpuCooling = -1; }
+        mf::DataCenter& dc = *app.dc;   // may have been rebuilt
+        mf::Rack& rack = *app.rack;
         const float sw = static_cast<float>(GetScreenWidth()), sh = static_cast<float>(GetScreenHeight());
         const Vector2 mouse = GetMousePosition();
         const Rectangle readoutArea{sw - 380, 12, 368, 790};

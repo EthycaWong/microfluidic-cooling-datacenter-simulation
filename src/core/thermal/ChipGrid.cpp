@@ -20,8 +20,8 @@ ChipGrid::ChipGrid(ChipParams p, std::shared_ptr<const Fluid> fluid, double init
     rows_.resize(n);
     weights_ = buildPowerWeights(p_.power.map, p_.nx, p_.ny);
     hRow_.assign(p_.nx, 0.0);
-    power_ = p_.power.at(0.0);
     peak_ = initialT;
+    updatePower();
     build(1.0); // fills the capacitances so storedEnergy() is meaningful before the first step
 }
 
@@ -50,6 +50,7 @@ void ChipGrid::build(double dt) {
     const double adv = mcol * cpChip_;
     gTotal_ = 0.0;
 
+    updatePower(); // leakage follows the (lagged) silicon temperature
     const ChannelGeometry& g = p_.channels;
     const bool micro = !hasCopper();
     // Silicon conduction thicknesses.
@@ -177,9 +178,62 @@ void ChipGrid::step(double dt) {
     ledger_.storageRate = stor;
     ledger_.residual = power_ - toCool - stor;
     updatePeak();
+    throttleTransient(dt);
+}
+
+void ChipGrid::updatePower() {
+    if (fixedPower_ >= 0.0) { power_ = fixedPower_; leakW_ = 0.0; return; }
+    const double u = effectiveActivity();
+    double p = p_.power.at(u);
+    leakW_ = 0.0;
+    if (p_.leakage.enabled) {
+        const LeakageParams& L = p_.leakage;
+        const double tm = T_.empty() ? L.refC : meanSiliconT();
+        leakW_ = L.refW * std::exp(L.beta * (tm - L.refC));
+        p += leakW_ - L.refW;
+    }
+    power_ = std::max(p, 0.0);
+}
+
+void ChipGrid::throttleTransient(double dt) {
+    const ThrottleParams& t = p_.throttle;
+    if (!t.enabled || fixedPower_ >= 0.0) return;
+    const double capEff = std::max(effectiveActivity(), t.minCap);
+    const bool over = peak_ > t.limitC;
+    const bool recover = peak_ < t.limitC - t.hysteresisK && cap_ < 1.0;
+    if (!over && !recover) return;
+    // Newton-like step: peak rise above the inlet scales roughly with power, so
+    // d(peak)/d(cap) ~ (peak - inlet) / cap. Relaxed by dt / tau so fast steps do not over-correct
+    // before the silicon has responded.
+    const double slope = std::max(peak_ - tin_, 1.0) / capEff;
+    const double target = over ? t.limitC : t.limitC - 0.5 * t.hysteresisK;
+    const double relax = std::min(0.5, dt / std::max(t.tauS, 1e-6));
+    double c = std::min(cap_, capEff) - relax * (peak_ - target) / slope;
+    if (recover && activity_ <= cap_) c = std::max(c, cap_); // nothing to recover from
+    cap_ = std::clamp(c, t.minCap, 1.0);
+    updatePower();
 }
 
 void ChipGrid::solveSteady(double tolK) {
+    if (!p_.throttle.enabled || fixedPower_ >= 0.0) { solveSteadyOnce(tolK); return; }
+    // Steady throttling: the largest cap that keeps the peak at or below the limit.
+    cap_ = 1.0;
+    updatePower();
+    solveSteadyOnce(tolK);
+    if (peak_ <= p_.throttle.limitC || activity_ <= p_.throttle.minCap) return;
+    double lo = p_.throttle.minCap, hi = std::min(1.0, activity_);
+    for (int it = 0; it < 30 && hi - lo > 2e-3; ++it) {
+        cap_ = 0.5 * (lo + hi);
+        updatePower();
+        solveSteadyOnce(tolK);
+        if (peak_ > p_.throttle.limitC) hi = cap_; else lo = cap_;
+    }
+    cap_ = lo;
+    updatePower();
+    solveSteadyOnce(tolK);
+}
+
+void ChipGrid::solveSteadyOnce(double tolK) {
     // Pseudo-transient continuation with very large steps: each step is an (almost) steady solve;
     // repeating it converges the lagged temperature-dependent coefficients.
     for (int outer = 0; outer < 500; ++outer) {
@@ -190,7 +244,11 @@ void ChipGrid::solveSteady(double tolK) {
         for (size_t n = 0; n < T_.size(); ++n) maxd = std::max(maxd, std::abs(T_[n] - Told_[n]));
         if (maxd < tolK) break;
     }
-    step(1e4); // final consistent step so the ledger reflects the converged state
+    // final consistent step so the ledger reflects the converged state (no transient throttle update)
+    const bool thr = p_.throttle.enabled;
+    p_.throttle.enabled = false;
+    step(1e4);
+    p_.throttle.enabled = thr;
 }
 
 void ChipGrid::updatePeak() {

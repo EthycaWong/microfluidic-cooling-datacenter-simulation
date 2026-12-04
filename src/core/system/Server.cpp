@@ -28,8 +28,12 @@ void Server::attach(HydraulicNetwork& net, int supplyNode, int returnNode, doubl
     for (int b = 0; b < kBranches; ++b) {
         auto s = std::make_unique<SeriesEdge>(tag + branchName(b));
         s->add(std::make_unique<PipeEdge>(tag + branchName(b) + " hose", p_.hoseDiameter, p_.hoseLength, p_.hoseK));
-        if (b < 2) {
+        if (b < 2 && p_.gpu.mode == CoolingMode::Microchannel) {
             s->add(std::make_unique<ChannelEdge>(tag + branchName(b) + " microchannels", p_.gpu.channels));
+        } else if (b < 2) {
+            const ColdPlateParams& c = p_.gpu.coldPlate;
+            s->add(std::make_unique<RefLoss>(tag + branchName(b) + " cold plate", c.dpRefPa, lpmToM3s(c.qRefLpm),
+                                             c.laminarFraction, ref));
         } else {
             const ColdPlateParams& c = p_.cpu.coldPlate;
             s->add(std::make_unique<RefLoss>(tag + "CPU cold plate", c.dpRefPa, lpmToM3s(c.qRefLpm), c.laminarFraction, ref));
@@ -128,6 +132,16 @@ int Server::hottestBranch() const {
         if (chip(b).peakT() > chip(h).peakT()) h = b;
     return h;
 }
+
+double Server::gpuThroughput() const {
+    double req = 0.0, got = 0.0;
+    for (int b = 0; b < 2; ++b) { req += chip(b).activity(); got += chip(b).effectiveActivity(); }
+    return req > 1e-12 ? got / req : 1.0;
+}
+
+double Server::gpuLeakage() const { return chip(0).leakagePower() + chip(1).leakagePower(); }
+
+int Server::throttledGpus() const { return (chip(0).throttled() ? 1 : 0) + (chip(1).throttled() ? 1 : 0); }
 
 double Server::liquidPower() const {
     double s = 0.0;

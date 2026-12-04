@@ -181,6 +181,29 @@ void drawControlPanel(App& app, Rectangle a) {
     drawText(s, "multiplier scales viscosity only (glycols: real data)", x, y, 13, kDim);
     y += 20;
 
+    // ---- GPU cooling technology ----
+    heading(s, "GPU cooling", x, y, w);
+    int gc = app.gpuCooling;
+    GuiToggleGroup({x, y, (w - 4) / 2, 26}, "Microfluidic;Cold plate", &gc);
+    if (gc != app.gpuCooling) app.requestGpuCooling = gc;
+    y += 32;
+    bool real = app.gpuRealism;
+    GuiToggle({x, y, (w - 4) / 2, 24}, real ? "Leakage + throttle ON" : "Leakage + throttle off", &real);
+    if (real != app.gpuRealism) { app.gpuRealism = real; r.setGpuRealism(real, real); }
+    if (GuiButton({x + (w - 4) / 2 + 4, y, (w - 4) / 2, 24}, "Set design supply")) {
+        app.designSupply = app.dc->designSupplyT(80.0);
+        s.setpoint = static_cast<float>(app.designSupply);
+        s.supplyT = s.setpoint;
+        app.dc->plant().setSetpoint(s.setpoint);
+        if (!app.dc->plantEnabled()) app.dc->setFixedSupply(s.supplyT);
+        app.requestSteady = true;
+    }
+    y += 30;
+    drawText(s, app.designSupply > 0 ? f1("design supply (hottest GPU 80 \xC2\xB0""C): %.1f \xC2\xB0""C", app.designSupply)
+                                     : std::string("design supply: warmest coolant for an 80 \xC2\xB0""C GPU"),
+             x, y, 13, kDim);
+    y += 20;
+
     // ---- cooling plant ----
     heading(s, "Cooling plant (CDU + dry cooler)", x, y, w);
     int plantMode = s.plant ? 1 : 0;
@@ -290,6 +313,13 @@ void drawReadouts(App& app, Rectangle a) {
         if (p.freezeRisk) row(s, "FREEZE RISK", "facility fluid near freezing", x, y, w, Color{255, 110, 110, 255});
     } else {
         row(s, "Plant", "off: supply held fixed", x, y, w, kDim);
+    }
+    row(s, "GPU cooling", app.gpuCooling == 0 ? "silicon microchannels" : "conventional cold plates", x, y, w);
+    if (app.gpuRealism) {
+        const double thr = r.gpuThroughput();
+        row(s, "GPU leakage (16 GPUs)", f1("%.0f W", r.gpuLeakage()), x, y, w);
+        row(s, "GPU throughput / throttled", f1("%.0f %%", 100 * thr) + f1("  /  %.0f of 16", r.throttledGpus()), x, y, w,
+            thr < 0.999 ? Color{255, 140, 120, 255} : Color{120, 230, 150, 255});
     }
     row(s, "Cooling electricity", f1("%.1f W", app.dc->coolingPower()), x, y, w, Color{110, 170, 255, 255});
     row(s, "Partial PUE (modelled)", f1("%.4f", app.dc->partialPue()), x, y, w);

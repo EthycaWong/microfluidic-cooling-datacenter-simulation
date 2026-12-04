@@ -19,6 +19,10 @@ struct App {
     CfdApp cfd;                                    ///< 2-D Navier-Stokes scene
     ViewerState s;
     bool requestSteady = false;
+    int gpuCooling = 0;            ///< 0 microfluidic GPUs, 1 conventional GPU cold plates
+    int requestGpuCooling = -1;    ///< set by the panel; main rebuilds the data center
+    bool gpuRealism = false;       ///< GPU leakage + thermal throttling
+    double designSupply = -1.0;    ///< last computed design supply temperature (C)
     bool requestFrame = false;
 };
 

@@ -169,6 +169,34 @@ The reduced chip model's 3-D duct gives 13.5 kPa (9.6 friction + 1.8 developing 
 
 PG25 is 2.1× as viscous as water and needs 2.0× the pumping power; water made equally viscous needs 2.0×, so **the glycol pumping penalty is a viscosity effect**. Heat is different: PG25 takes 338 W against 411 W for water (-18 %), but water made equally viscous still takes 403 W (-2 %). **Almost all of glycol's heat-transfer loss comes from its lower conductivity and heat capacity, not its viscosity.** Every glycol case stays above 96 % viscous.
 
+## 16. Outdoor climate: microfluidic GPUs vs conventional GPU cold plates
+
+![Climate comparison](fig16_climate_compare.png)
+
+Two otherwise identical racks share the same CDU, outdoor dry cooler and trim chiller, at 12 L/min and full load. One cools its GPUs with silicon microchannels, the other with conventional copper cold plates through a TIM. Three realistic effects tie the GPUs to the weather:
+- **The heat-rejection chain.** The coolant cannot be colder than outdoor air plus the dry-cooler and CDU approaches unless the trim chiller runs, and the chiller's COP falls as the air warms.
+- **GPU leakage power** rises exponentially with silicon temperature (ASSUMED 30 W at 60 °C, doubling about every 40 K), so warm coolant also raises IT power.
+- **Thermal throttling.** Above 85 °C a GPU lowers its clocks until its hottest cell is back at the limit; the work it could not do is counted as lost throughput.
+
+Each system's supply setpoint is the warmest coolant that keeps its hottest GPU at 80 °C: **33.4 °C for microfluidic GPUs and 22.8 °C for cold plates.** With 35 °C coolant the hottest GPU would reach 81.7 °C and 93.2 °C respectively. That gap of about 11 K in allowable coolant temperature is what the climate acts on. Annual results (synthetic climate years, 1 K bins):
+
+| Climate | System | Cooling kWh/yr (chiller allowed) | Chiller hours | pPUE | Throttled h/yr (no chiller) | GPU work lost (no chiller) |
+|---|---|---|---|---|---|---|
+| cool | microfluidic | 497 | 0 | 1.0071 | 0 | 0.00 % |
+| cool | cold plate | 1627 | 1284 | 1.0230 | 328 | 0.03 % |
+| temperate | microfluidic | 920 | 476 | 1.0131 | 0 | 0.00 % |
+| temperate | cold plate | 3711 | 3580 | 1.0526 | 2096 | 1.84 % |
+| hot | microfluidic | 3048 | 2844 | 1.0433 | 1516 | 1.67 % |
+| hot | cold plate | 7986 | 7028 | 1.1131 | 5904 | 9.79 % |
+
+- **Cold plates need the chiller far more often.** In the temperate climate the cold-plate rack runs its chiller 3580 h a year against 476 h, and uses 4.0× the cooling electricity. In the hot climate it is 7986 vs 3048 kWh (pPUE 1.113 vs 1.043).
+- **Without a chiller the penalty becomes lost work.** In the hot climate cold-plate GPUs are throttled 5904 h a year and lose 9.8 % of their work, against 1516 h and 1.7 % for microfluidic GPUs.
+- **Leakage follows the silicon temperature:** 4313 kWh a year of GPU leakage for cold plates vs 4006 kWh for microfluidic GPUs in the hot climate, because at the same peak the cold-plate die is hotter on average.
+- **On the hottest day** (24 to 40 °C, dry cooler only) the microfluidic GPUs fall to 81 % throughput in the late afternoon and cold-plate GPUs to 63 %. Throughput bottoms out in the hottest hours and only recovers after about 20:00, held back by the 2 K throttle hysteresis and the loop's thermal mass. The cold-plate GPUs are throttled even overnight, because the night air (24 °C) is already warmer than their design coolant.
+- **Neither system evaporates water:** both reject heat through the dry cooler (and an air-cooled chiller condenser).
+
+The cold-plate figures depend on the ASSUMED cold-plate stack (TIM 0.12 cm²K/W including a lid, 3 mm copper, 22 W/K fin conductance), which was chosen to match the area-specific junction-to-coolant resistance of liquid-cooled data-center GPUs. A better cold plate narrows the gap, a worse one widens it. See [climate.md](../climate.md).
+
 ## Limitations
 
 - **Assumed values:** the hotspot pattern, idle powers, and the cold-plate, quick-disconnect, CDU, dry-cooler and pump curves are assumptions; see [parameters.md](../parameters.md).

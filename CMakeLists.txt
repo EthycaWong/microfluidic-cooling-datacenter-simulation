@@ -39,6 +39,7 @@ add_library(mfcore STATIC
   src/core/system/Rack.cpp
   src/core/system/CoolingPlant.cpp
   src/core/system/DataCenter.cpp
+  src/core/system/Climate.cpp
   src/core/workload/Workload.cpp
   src/core/config/Config.cpp
   src/core/cfd/NavierStokes2D.cpp
@@ -107,6 +108,7 @@ if(MF_BUILD_TESTS)
     tests/test_system.cpp
     tests/test_plant.cpp
     tests/test_cfd.cpp
+    tests/test_climate.cpp
   )
   target_include_directories(mfcore_tests PRIVATE ${doctest_SOURCE_DIR})
   target_link_libraries(mfcore_tests PRIVATE mfcore)
