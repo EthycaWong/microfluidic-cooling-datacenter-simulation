@@ -75,6 +75,33 @@ The cold-plate GPUs are throttled even overnight, because 24 °C air is already 
 
 **What it means:** a GPU cooler that tolerates warmer coolant widens the range of weather the dry cooler alone can handle. In every climate, the microfluidic rack needs the chiller for fewer hours (none at all in the cool climate) and loses less work when there is no chiller.
 
+## With glycol (PG25) in the rack loop
+
+`--coolants water,PG25` repeats everything with 25 % propylene glycol in the rack loop. The flow is the same and the facility loop is still water. PG25's lower conductivity and heat capacity raise every GPU's temperature at a given coolant temperature. The allowable supply drops from 33.4 to **25.9 °C** for microfluidic GPUs and from 22.8 to **15.8 °C** for cold plates.
+
+| Climate | System | Cooling kWh/yr, water → PG25 | Chiller hours, water → PG25 | GPU work lost (no chiller), water → PG25 |
+|---|---|---|---|---|
+| cool | microfluidic | 497 → **1287** | 0 → **800** | 0.00 → **0.00 %** |
+| cool | cold plate | 1627 → **4806** | 1284 → **4548** | 0.03 → **1.76 %** |
+| temperate | microfluidic | 920 → **3013** | 476 → **2752** | 0.00 → **0.91 %** |
+| temperate | cold plate | 3711 → **7662** | 3580 → **6664** | 1.84 → **6.36 %** |
+| hot | microfluidic | 3048 → **7000** | 2844 → **6502** | 1.67 → **6.90 %** |
+| hot | cold plate | 7986 → **12396** | 7028 → **8760** | 9.79 → **18.29 %** |
+
+- **Glycol raises the cooling energy of both systems 1.6–3.3×**, and without a chiller both lose more work.
+- **The order does not change.** Microfluidic GPUs on PG25 still use less cooling energy than cold plates on water in every climate. For example, temperate: 3013 vs 3711 kWh/yr, pPUE 1.043 vs 1.053.
+- **Cold plates on PG25 need the chiller every hour of the hot year** (8760 h) and lose 18.3 % of their work without it.
+- **Hottest day, dry cooler only:**
+
+  | | Water | PG25 |
+  |---|---|---|
+  | Microfluidic GPU time lost | 6.8 % | 18.4 % |
+  | Cold-plate GPU time lost | 23.1 % | 32.7 % |
+  | Microfluidic lowest throughput | 81 % | 67 % |
+  | Cold-plate lowest throughput | 63 % | 55 % |
+
+**Where freeze protection is actually needed: the facility loop.** The rack loop is indoors. The facility loop runs through the outdoor dry cooler. With water there, the outdoor air is below 2 °C, within 2 K of freezing the coil, for 1896 h a year in the cool climate and 656 h in the temperate one. Such a loop needs glycol (`--facility-coolant PG30`) or a drain-down strategy, whatever cools the GPUs.
+
 ## Assumptions and sensitivity
 
 - **Cold-plate stack (ASSUMED):** TIM1 + lid + TIM2 lumped as 0.12 cm²K/W, 3 mm copper base, fin-side 22 W/K at 0.5 L/min (∝ Q^0.5), 8 kPa. It was chosen so the area-specific junction-to-coolant resistance (≈ 0.4 cm²K/W) matches liquid-cooled data-center GPUs (≈ 0.05 K/W for a 700 W, ≈ 8 cm² die).
@@ -92,7 +119,7 @@ The cold-plate GPUs are throttled even overnight, because 24 °C air is already 
 ```
 
 ```bash
-./build/mfsim climate-compare --climates hot --chiller off --day hot --load 0.8
+./build/mfsim climate-compare --coolants water,PG25
 ```
 
 ```bash
@@ -109,7 +136,9 @@ The cold-plate GPUs are throttled even overnight, because 24 °C air is already 
 - **Set design supply** finds the warmest coolant for an 80 °C GPU and makes it the setpoint.
 - The readouts show GPU leakage, throughput and the number of throttled GPUs.
 
-Outputs go to `results/climate_compare/`:
+Other options include `--climates hot --chiller off --day hot --load 0.8` and `--facility-coolant PG30`.
+
+Outputs go to `results/climate_compare/`, with a coolant column in each table:
 - `design.csv`;
 - `bins.csv` (per outdoor temperature);
 - `annual.csv` (per climate);

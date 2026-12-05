@@ -156,8 +156,8 @@ def run_experiments() -> None:
         mfsim("cfd-job", "--config", "configs/plant_baseline.json", "--trace", "results/ml/activity_trace.csv",
               "--coolants", "water,PG25", "--snapshot-at", "65", "--out", str(RES / "cfd_job"))
 
-    print("outdoor climate: microfluidic vs cold-plate GPUs (about 7 min) ...")
-    mfsim("climate-compare", "--out", str(RES / "climate_compare"))
+    print("outdoor climate: microfluidic vs cold-plate GPUs, water and PG25 (about 15 min) ...")
+    mfsim("climate-compare", "--coolants", "water,PG25", "--out", str(RES / "climate_compare"))
 
     print("24-hour day (about a minute) ...")
     rng = np.random.default_rng(7)
@@ -817,8 +817,10 @@ def fig_climate_compare(facts: dict) -> str | None:
     d = RES / "climate_compare"
     if not (d / "annual.csv").exists():
         return None
-    bins, annual = table(d / "bins.csv"), table(d / "annual.csv")
-    design = {r["system"]: r for r in table(d / "design.csv")}
+    allbins, allannual, alldesign = table(d / "bins.csv"), table(d / "annual.csv"), table(d / "design.csv")
+    isw = lambda r: r.get("coolant", "water") == "water"
+    bins, annual = [r for r in allbins if isw(r)], [r for r in allannual if isw(r)]
+    design = {r["system"]: r for r in alldesign if isw(r)}
     sysc = {"microfluidic": ("#2563eb", "microfluidic GPUs"), "cold-plate": ("#ea580c", "GPU cold plates")}
     fig, axs = plt.subplots(2, 3, figsize=(19, 10.5))
     ax = axs[0, 0]
@@ -894,7 +896,8 @@ def fig_climate_compare(facts: dict) -> str | None:
         ax.legend(h1 + h2, l1 + l2, fontsize=7, loc="lower left")
         facts["climday"] = {k: table(p) for k, p in dayf.items()}
     fig.tight_layout()
-    facts["clim"] = {"annual": annual, "design": design, "bins": bins, "climates": clim}
+    facts["clim"] = {"annual": annual, "design": design, "bins": bins, "climates": clim, "allannual": allannual,
+                     "alldesign": alldesign}
     return save(fig, "fig16_climate_compare.png")
 
 
@@ -1276,6 +1279,43 @@ def write_report(figs: dict, f: dict) -> None:
                      f"{mins['cold-plate']:.0f} %. Throughput bottoms out in the hottest hours and only recovers after about 20:00, held back by the 2 K throttle hysteresis and the loop's thermal mass. The cold-plate GPUs are throttled even overnight, because the night air (24 °C) is already warmer than their design coolant.")
         L.append("- **Neither system evaporates water:** both reject heat through the dry cooler (and an air-cooled "
                  "chiller condenser).\n")
+        gly = sorted({r["coolant"] for r in cl["allannual"]} - {"water"})
+        for g in gly:
+            def ga(sys_, clim, ch, cool):
+                return next(r for r in cl["allannual"] if r["system"] == sys_ and r["climate"] == clim
+                            and r["chiller"] == ch and r["coolant"] == cool)
+            dsg = {(r["coolant"], r["system"]): r["design_supply_C"] for r in cl["alldesign"]}
+            L.append(f"**With {g} in the rack loop** (same flow; facility loop still water). "
+                     f"{g}'s lower conductivity and heat capacity lower each system's allowable coolant temperature: "
+                     f"microfluidic {dsg[(g, 'microfluidic')]:.1f} °C (water {dsg[('water', 'microfluidic')]:.1f} °C), "
+                     f"cold plate {dsg[(g, 'cold-plate')]:.1f} °C (water {dsg[('water', 'cold-plate')]:.1f} °C).\n")
+            L.append(f"| Climate | System | Cooling kWh/yr, water → {g} | Chiller hours, water → {g} | GPU work lost (no chiller), water → {g} |")
+            L.append("|---|---|---|---|---|")
+            for c in cl["climates"]:
+                for k, lab in (("microfluidic", "microfluidic"), ("cold-plate", "cold plate")):
+                    w_on, g_on = ga(k, c, "on", "water"), ga(k, c, "on", g)
+                    w_off, g_off = ga(k, c, "off", "water"), ga(k, c, "off", g)
+                    L.append(f"| {c} | {lab} | {w_on['cooling_kWh']:.0f} → **{g_on['cooling_kWh']:.0f}** | "
+                             f"{w_on['chiller_hours']:.0f} → **{g_on['chiller_hours']:.0f}** | "
+                             f"{w_off['lost_throughput_pct']:.2f} → **{g_off['lost_throughput_pct']:.2f} %** |")
+            L.append("")
+            mc, mt, mh = ga("microfluidic", "cool", "on", g), ga("microfluidic", "temperate", "on", g), ga("microfluidic", "hot", "on", g)
+            wct = ga("cold-plate", "temperate", "on", "water")
+            L.append(f"- **Glycol costs both systems, but the order does not change.** Every case needs the chiller longer "
+                     f"and, without one, loses more work. Microfluidic GPUs on {g} still beat cold plates on water: in the "
+                     f"temperate climate {mt['cooling_kWh']:.0f} vs {wct['cooling_kWh']:.0f} kWh/yr (pPUE "
+                     f"{mt['annual_ppue']:.3f} vs {wct['annual_ppue']:.3f}).")
+            L.append(f"- **Cold plates on {g} need the chiller {ga('cold-plate', 'hot', 'on', g)['chiller_hours']:.0f} h of "
+                     f"the hot year** (every hour) and lose {ga('cold-plate', 'hot', 'off', g)['lost_throughput_pct']:.1f} % "
+                     "of their work without it.")
+            fr = {c: ga("microfluidic", c, "on", "water").get("freeze_risk_hours", 0) for c in cl["climates"]}
+            if any(v > 0 for v in fr.values()):
+                L.append("- **Where glycol matters most is the outdoor facility loop.** With water there, the outdoor air "
+                         "is below 2 °C (within 2 K of freezing the coil) for " +
+                         ", ".join(f"{v:.0f} h/yr in the {c} climate" for c, v in fr.items() if v > 0) +
+                         ". The facility loop needs glycol (e.g. `--facility-coolant PG30`) or a drain-down strategy "
+                         "there, independent of the GPU cooler.")
+            L.append("")
         L.append("The cold-plate figures depend on the ASSUMED cold-plate stack (TIM 0.12 cm²K/W including a lid, 3 mm "
                  "copper, 22 W/K fin conductance), which was chosen to match the area-specific junction-to-coolant "
                  "resistance of liquid-cooled data-center GPUs. A better cold plate narrows the gap, a worse one widens it. "

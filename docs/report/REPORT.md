@@ -195,6 +195,21 @@ Each system's supply setpoint is the warmest coolant that keeps its hottest GPU 
 - **On the hottest day** (24 to 40 °C, dry cooler only) the microfluidic GPUs fall to 81 % throughput in the late afternoon and cold-plate GPUs to 63 %. Throughput bottoms out in the hottest hours and only recovers after about 20:00, held back by the 2 K throttle hysteresis and the loop's thermal mass. The cold-plate GPUs are throttled even overnight, because the night air (24 °C) is already warmer than their design coolant.
 - **Neither system evaporates water:** both reject heat through the dry cooler (and an air-cooled chiller condenser).
 
+**With PG25 in the rack loop** (same flow; facility loop still water). PG25's lower conductivity and heat capacity lower each system's allowable coolant temperature: microfluidic 25.9 °C (water 33.4 °C), cold plate 15.8 °C (water 22.8 °C).
+
+| Climate | System | Cooling kWh/yr, water → PG25 | Chiller hours, water → PG25 | GPU work lost (no chiller), water → PG25 |
+|---|---|---|---|---|
+| cool | microfluidic | 497 → **1287** | 0 → **800** | 0.00 → **0.00 %** |
+| cool | cold plate | 1627 → **4806** | 1284 → **4548** | 0.03 → **1.76 %** |
+| temperate | microfluidic | 920 → **3013** | 476 → **2752** | 0.00 → **0.91 %** |
+| temperate | cold plate | 3711 → **7662** | 3580 → **6664** | 1.84 → **6.36 %** |
+| hot | microfluidic | 3048 → **7000** | 2844 → **6502** | 1.67 → **6.90 %** |
+| hot | cold plate | 7986 → **12396** | 7028 → **8760** | 9.79 → **18.29 %** |
+
+- **Glycol costs both systems, but the order does not change.** Every case needs the chiller longer and, without one, loses more work. Microfluidic GPUs on PG25 still beat cold plates on water: in the temperate climate 3013 vs 3711 kWh/yr (pPUE 1.043 vs 1.053).
+- **Cold plates on PG25 need the chiller 8760 h of the hot year** (every hour) and lose 18.3 % of their work without it.
+- **Where glycol matters most is the outdoor facility loop.** With water there, the outdoor air is below 2 °C (within 2 K of freezing the coil) for 1896 h/yr in the cool climate, 656 h/yr in the temperate climate. The facility loop needs glycol (e.g. `--facility-coolant PG30`) or a drain-down strategy there, independent of the GPU cooler.
+
 The cold-plate figures depend on the ASSUMED cold-plate stack (TIM 0.12 cm²K/W including a lid, 3 mm copper, 22 W/K fin conductance), which was chosen to match the area-specific junction-to-coolant resistance of liquid-cooled data-center GPUs. A better cold plate narrows the gap, a worse one widens it. See [climate.md](../climate.md).
 
 ## Limitations
